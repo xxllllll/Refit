@@ -29,9 +29,15 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// hostIDParam parses the {hostId} URL param, defaulting to the local host (1).
+// hostIDParam parses the host id from the request, defaulting to the local
+// host (1). Container routes carry hostId as a query parameter, while a few
+// older call sites may still pass a chi URL param; prefer the query value so
+// /api/containers?hostId=2 actually scopes to the selected remote host.
 func hostIDParam(r *http.Request) uint {
-	v := chi.URLParam(r, "hostId")
+	v := r.URL.Query().Get("hostId")
+	if v == "" {
+		v = chi.URLParam(r, "hostId")
+	}
 	if v == "" {
 		return store.LocalHostID
 	}
@@ -226,8 +232,17 @@ func (s *Server) handleSetAutoUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDetect(w http.ResponseWriter, r *http.Request) {
-	// Manual detect over all hosts; no auto-apply (manual passes only report).
-	summary, err := s.orch.DetectAll(r.Context(), false)
+	// Manual detect follows the current containers-page host scope when hostId is
+	// explicit. Missing hostId preserves the API's all-hosts behavior.
+	var (
+		summary DetectSummary
+		err     error
+	)
+	if v := r.URL.Query().Get("hostId"); v != "" && v != "0" {
+		summary, err = s.orch.DetectHost(r.Context(), hostIDParam(r), false)
+	} else {
+		summary, err = s.orch.DetectAll(r.Context(), false)
+	}
 	if err != nil {
 		if errors.Is(err, ErrBusy) {
 			writeErr(w, http.StatusConflict, "a detect/update pass is already running")
@@ -279,9 +294,9 @@ type settingsDTO struct {
 	NotifyLang       string   `json:"notifyLang"` // "en" | "zh"
 
 	// P4 policy settings.
-	ApprovalRequired   bool     `json:"approvalRequired"`
-	HealthCheck        bool     `json:"healthCheck"`
-	HealthTimeout      int      `json:"healthTimeout"`
+	ApprovalRequired   bool                   `json:"approvalRequired"`
+	HealthCheck        bool                   `json:"healthCheck"`
+	HealthTimeout      int                    `json:"healthTimeout"`
 	MaintenanceWindows []MaintenanceWindowDTO `json:"maintenanceWindows"`
 }
 

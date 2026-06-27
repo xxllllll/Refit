@@ -102,60 +102,143 @@ type Confirm =
   | { kind: "stack"; group: Group }
   | null;
 
+const CONTAINERS_CACHE_TTL_MS = 30_000;
+
+type ContainersSnapshot = {
+  containers: Container[];
+  lastChecked: string | null;
+  fetchedAt: number;
+};
+
+const pageState = {
+  hosts: [] as Host[],
+  hostId: LOCAL_HOST_ID,
+  defaultApplied: false,
+  containersByHost: new Map<number, ContainersSnapshot>(),
+};
+
+function patchCachedContainer(target: Container, patch: (container: Container) => Container) {
+  for (const [snapshotHostId, snapshot] of pageState.containersByHost) {
+    let changed = false;
+    const containers = snapshot.containers.map((container) => {
+      if (container.hostId !== target.hostId || container.name !== target.name) return container;
+      changed = true;
+      return patch(container);
+    });
+    if (changed) pageState.containersByHost.set(snapshotHostId, { ...snapshot, containers });
+  }
+}
+
 export function ContainersPage() {
   const { t } = useTranslation();
-  const [hosts, setHosts] = useState<Host[]>([]);
-  const [hostId, setHostId] = useState<number>(LOCAL_HOST_ID);
-  const [containers, setContainers] = useState<Container[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialSnapshot = pageState.containersByHost.get(pageState.hostId);
+  const [hosts, setHosts] = useState<Host[]>(() => pageState.hosts);
+  const [hostId, setHostIdState] = useState<number>(() => pageState.hostId);
+  const [containers, setContainers] = useState<Container[]>(() => initialSnapshot?.containers ?? []);
+  const [loading, setLoading] = useState(() => !initialSnapshot);
   const [detecting, setDetecting] = useState(false);
   const [filter, setFilter] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
-  const [lastChecked, setLastChecked] = useState<string | null>(null);
+  const [lastChecked, setLastChecked] = useState<string | null>(() => initialSnapshot?.lastChecked ?? null);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const aggregate = hostId === ALL_HOSTS_ID;
+  const loadSeq = useRef(0);
+  const activeHostIdRef = useRef(hostId);
+  const mountedRef = useRef(true);
+
+  useEffect(() => () => {
+    mountedRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    activeHostIdRef.current = hostId;
+  }, [hostId]);
+
+  const setSelectedHostId = useCallback((next: number) => {
+    pageState.hostId = next;
+    activeHostIdRef.current = next;
+    loadSeq.current++;
+    setHostIdState(next);
+  }, []);
 
   // Once the host list is known, default the view to "all hosts" when more than
   // one host is connected — seeing the full fleet is the natural default for a
   // multi-host setup. Single-host installs stay on the local host (no selector
   // is shown). appliedDefault guards this to first load so it never overrides a
   // host the user later picks by hand.
-  const appliedDefault = useRef(false);
+  const appliedDefault = useRef(pageState.defaultApplied);
   useEffect(() => {
     api
       .hosts()
       .then((res) => {
         const list = res.hosts ?? [];
+        pageState.hosts = list;
         setHosts(list);
+
+        const selectedStillValid =
+          pageState.hostId === ALL_HOSTS_ID
+            ? list.length > 1
+            : list.some((h) => h.id === pageState.hostId);
+        if (!selectedStillValid) {
+          setSelectedHostId(LOCAL_HOST_ID);
+          return;
+        }
+
         if (!appliedDefault.current && list.length > 1) {
           appliedDefault.current = true;
-          setHostId(ALL_HOSTS_ID);
+          pageState.defaultApplied = true;
+          setSelectedHostId(ALL_HOSTS_ID);
         }
       })
-      .catch(() => setHosts([]));
-  }, []);
+      .catch(() => {
+        pageState.hosts = [];
+        setHosts([]);
+      });
+  }, [setSelectedHostId]);
 
   const load = useCallback(async () => {
+    const requestedHostId = hostId;
+    const seq = ++loadSeq.current;
+    const canApply = () =>
+      mountedRef.current && seq === loadSeq.current && requestedHostId === activeHostIdRef.current;
     try {
-      const res = await api.containers(hostId);
-      setContainers(res.containers);
-      setLastChecked(res.lastDetection?.FinishedAt ?? null);
+      const res = await api.containers(requestedHostId);
+      const snapshot: ContainersSnapshot = {
+        containers: res.containers,
+        lastChecked: res.lastDetection?.FinishedAt ?? null,
+        fetchedAt: Date.now(),
+      };
+      pageState.containersByHost.set(requestedHostId, snapshot);
+      if (!canApply()) return;
+      setContainers(snapshot.containers);
+      setLastChecked(snapshot.lastChecked);
     } catch (err) {
+      if (!canApply()) return;
       toast.error(err instanceof Error ? err.message : "failed to load");
     } finally {
-      setLoading(false);
+      if (canApply()) setLoading(false);
     }
   }, [hostId]);
 
   useEffect(() => {
-    setLoading(true);
+    const cached = pageState.containersByHost.get(hostId);
+    if (cached) {
+      setContainers(cached.containers);
+      setLastChecked(cached.lastChecked);
+      setLoading(false);
+      if (Date.now() - cached.fetchedAt < CONTAINERS_CACHE_TTL_MS) return;
+    } else {
+      setContainers([]);
+      setLastChecked(null);
+      setLoading(true);
+    }
     load();
-  }, [load]);
+  }, [hostId, load]);
 
   // Refetch when the backend signals the list is dirty (detect/update finished).
   useSSE((evt) => {
@@ -169,7 +252,7 @@ export function ContainersPage() {
   async function onDetect() {
     setDetecting(true);
     try {
-      const summary = await api.detect();
+      const summary = await api.detect(hostId);
       toast.success(t("containers.detectDone", { checked: summary.checked, found: summary.found }));
       await load();
     } catch (err) {
@@ -185,6 +268,7 @@ export function ContainersPage() {
     setContainers((prev) =>
       prev.map((x) => (x.hostId === c.hostId && x.name === c.name ? { ...x, autoUpdate: value } : x)),
     );
+    patchCachedContainer(c, (x) => ({ ...x, autoUpdate: value }));
     try {
       await api.setAutoUpdate(c.name, value, c.hostId);
     } catch (err) {
@@ -564,7 +648,7 @@ export function ContainersPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {showHostSelector && (
-            <Select value={String(hostId)} onValueChange={(v) => setHostId(Number(v))}>
+            <Select value={String(hostId)} onValueChange={(v) => setSelectedHostId(Number(v))}>
               <SelectTrigger className="h-9 w-40">
                 <SelectValue />
               </SelectTrigger>

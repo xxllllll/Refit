@@ -37,6 +37,11 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
  *  keep URLs clean. */
 function withHost(path: string, hostId?: number): string {
   if (!hostId || hostId === LOCAL_HOST_ID) return path;
+  return withExplicitHost(path, hostId);
+}
+
+function withExplicitHost(path: string, hostId?: number): string {
+  if (hostId === undefined) return path;
   const sep = path.includes("?") ? "&" : "?";
   return `${path}${sep}hostId=${hostId}`;
 }
@@ -225,7 +230,7 @@ export const api = {
       "GET",
       hostId === ALL_HOSTS_ID ? "/api/containers?hostId=0" : withHost("/api/containers", hostId),
     ),
-  detect: () => req<DetectSummary>("POST", "/api/detect"),
+  detect: (hostId?: number) => req<DetectSummary>("POST", withExplicitHost("/api/detect", hostId)),
   updateContainer: (name: string, hostId?: number) =>
     req<UpdateResult>(
       "POST",
