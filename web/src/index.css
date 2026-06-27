@@ -151,6 +151,9 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
 
+  /* Extra-small breakpoint for the mobile nav labels (used by xs:* utilities). */
+  --breakpoint-xs: 25rem;
+
   --font-display: var(--font-display);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);

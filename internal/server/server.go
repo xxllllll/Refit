@@ -139,6 +139,7 @@ func (s *Server) Router() http.Handler {
 			// Registry credentials (P4).
 			p.With(s.requireRole(store.RoleAdmin)).Get("/credentials", s.handleListCredentials)
 			p.With(s.requireRole(store.RoleAdmin)).Put("/credentials", s.handleSaveCredential)
+			p.With(s.requireRole(store.RoleAdmin)).Post("/credentials/verify", s.handleVerifyCredential)
 			p.With(s.requireRole(store.RoleAdmin)).Post("/credentials/import-docker", s.handleImportDockerCredentials)
 			p.With(s.requireRole(store.RoleAdmin)).Delete("/credentials/{id}", s.handleDeleteCredential)
 

@@ -197,6 +197,14 @@ export interface Credential {
   username: string;
 }
 
+/** Tri-state result of probing a registry login. "valid" = the registry
+ *  accepted the credential; "invalid" = it was rejected (401/403); "unknown" =
+ *  we could not reach or interpret the registry (a save is still allowed). */
+export interface CredentialVerifyResult {
+  status: "valid" | "invalid" | "unknown";
+  message: string;
+}
+
 // ---- Endpoints ----
 
 export const api = {
@@ -278,6 +286,12 @@ export const api = {
   credentials: () => req<{ credentials: Credential[] }>("GET", "/api/credentials"),
   saveCredential: (registry: string, username: string, password: string) =>
     req<{ status: string }>("PUT", "/api/credentials", { registry, username, password }),
+  verifyCredential: (registry: string, username: string, password: string) =>
+    req<CredentialVerifyResult>("POST", "/api/credentials/verify", {
+      registry,
+      username,
+      password,
+    }),
   deleteCredential: (id: number) =>
     req<{ status: string }>("DELETE", `/api/credentials/${id}`),
   importDockerCredentials: () =>

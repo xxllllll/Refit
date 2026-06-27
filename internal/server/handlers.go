@@ -616,6 +616,26 @@ type credentialReq struct {
 	Password string `json:"password"`
 }
 
+// handleVerifyCredential probes the registry to report whether the given
+// username/token authenticates, without storing anything. Used by the "Verify"
+// button in the add-credential dialog.
+func (s *Server) handleVerifyCredential(w http.ResponseWriter, r *http.Request) {
+	var req credentialReq
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Registry) == "" || req.Username == "" || req.Password == "" {
+		writeErr(w, http.StatusBadRequest, "registry, username and password are required")
+		return
+	}
+	res := verifyRegistryCredential(r.Context(), strings.TrimSpace(req.Registry), req.Username, req.Password)
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  res.Status,
+		"message": res.Message,
+	})
+}
+
 func (s *Server) handleSaveCredential(w http.ResponseWriter, r *http.Request) {
 	var req credentialReq
 	if err := decodeJSON(r, &req); err != nil {
@@ -624,6 +644,13 @@ func (s *Server) handleSaveCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.Registry) == "" || req.Username == "" || req.Password == "" {
 		writeErr(w, http.StatusBadRequest, "registry, username and password are required")
+		return
+	}
+	// Verify before storing, but only block on a *definitive* rejection. A
+	// transient network error (status "unknown") must not stop the operator from
+	// saving an otherwise-valid credential, so we save in that case.
+	if v := verifyRegistryCredential(r.Context(), strings.TrimSpace(req.Registry), req.Username, req.Password); v.Status == credVerifyInvalid {
+		writeErr(w, http.StatusBadRequest, "credential rejected by registry: "+v.Message)
 		return
 	}
 	enc, err := s.secrets.Encrypt(req.Password)

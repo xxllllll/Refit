@@ -13,6 +13,7 @@ import (
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/helpers"
 	wt "github.com/xxllllll/dockerdog/engine/watchtower/pkg/types"
 
+	"github.com/distribution/reference"
 	mobyclient "github.com/moby/moby/client"
 )
 
@@ -95,22 +96,77 @@ func (w *localWorker) detectOne(c wt.Container) DetectResult {
 }
 
 // authFor returns the base64(JSON{username,password}) registry auth for an
-// image's registry, or "" when no credential is configured. watchtower's
-// CompareDigest (via TransformAuth) accepts this encoding.
+// image, or "" when no credential applies. An empty result means "pull
+// anonymously", which is exactly right for public images even when other
+// credentials exist for the same registry host.
+//
+// Credential keys ("scopes") are matched by longest path-prefix so a token for
+// one namespace never leaks onto unrelated images on the same host:
+//
+//	scope "ghcr.io"        matches every ghcr.io image (host-wide, legacy)
+//	scope "ghcr.io/acme"   matches ghcr.io/acme and ghcr.io/acme/* only
+//
+// The most specific (longest) matching scope wins; if none match the image is
+// pulled anonymously. watchtower's CompareDigest (via TransformAuth) accepts
+// the returned base64(JSON{...}) encoding.
 func (w *localWorker) authFor(imageName string) string {
 	w.credMu.RLock()
 	defer w.credMu.RUnlock()
-	if len(w.creds) == 0 {
+	return selectAuth(w.creds, imageName)
+}
+
+// selectAuth picks the best-matching credential for imageName from creds, keyed
+// by registry scope (host or host/path-prefix). It is a pure function so the
+// scoping rules can be unit-tested without a Docker host. Returns "" when no
+// scope matches (anonymous pull).
+func selectAuth(creds map[string]string, imageName string) string {
+	if len(creds) == 0 {
 		return ""
 	}
-	addr, err := helpers.GetRegistryAddress(imageName)
+	domain, fullRef, err := normalizeImageRef(imageName)
 	if err != nil {
 		return ""
 	}
-	if a, ok := w.creds[addr]; ok {
-		return a
+	bestScope, bestAuth := "", ""
+	for scope, auth := range creds {
+		if scopeMatches(scope, domain, fullRef) && len(scope) > len(bestScope) {
+			bestScope, bestAuth = scope, auth
+		}
 	}
-	return ""
+	return bestAuth
+}
+
+// scopeMatches reports whether a credential scope applies to an image's
+// normalized domain and full "domain/path" reference. A bare-host scope matches
+// the whole host; a host/path scope matches only that path and its descendants
+// (boundary-aware so "ghcr.io/ab" never matches "ghcr.io/abc").
+func scopeMatches(scope, domain, fullRef string) bool {
+	switch {
+	case scope == domain: // bare host: matches every image on the host
+		return true
+	case scope == fullRef: // exact repository
+		return true
+	case strings.HasPrefix(fullRef, scope+"/"): // namespace/repo prefix at a path boundary
+		return true
+	default:
+		return false
+	}
+}
+
+// normalizeImageRef returns an image's registry domain and its full
+// "domain/path" reference, applying the same docker.io -> index.docker.io
+// normalization the engine uses (helpers.GetRegistryAddress) so stored Docker
+// Hub credentials (keyed "index.docker.io") match.
+func normalizeImageRef(imageName string) (domain, fullRef string, err error) {
+	n, err := reference.ParseNormalizedNamed(imageName)
+	if err != nil {
+		return "", "", err
+	}
+	domain = reference.Domain(n)
+	if domain == helpers.DefaultRegistryDomain {
+		domain = helpers.DefaultRegistryHost
+	}
+	return domain, domain + "/" + reference.Path(n), nil
 }
 
 // SetCredentials replaces the registry credential map. Keys are registry

@@ -307,6 +307,25 @@ export function ContainersPage() {
             onChange={(e) => setFilter(e.target.value)}
             className="h-9 w-44"
           />
+          {/* Mobile-only sort control: the card list has no clickable column
+              headers, so expose sorting here. Hidden on md+ where the table
+              header handles it. */}
+          <Select
+            value={sortKey}
+            onValueChange={(v) => setSortKey(v as SortKey)}
+          >
+            <SelectTrigger className="h-9 w-36 md:hidden">
+              <SelectValue placeholder={t("containers.sortBy", { col: "" })} />
+            </SelectTrigger>
+            <SelectContent>
+              {aggregate && (
+                <SelectItem value="host">{t("containers.col.host")}</SelectItem>
+              )}
+              <SelectItem value="name">{t("containers.col.name")}</SelectItem>
+              <SelectItem value="image">{t("containers.col.image")}</SelectItem>
+              <SelectItem value="status">{t("containers.col.status")}</SelectItem>
+            </SelectContent>
+          </Select>
           <Button variant="outline" onClick={onDetect} disabled={detecting}>
             {detecting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
             {t("containers.detectNow")}
@@ -321,7 +340,7 @@ export function ContainersPage() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm shadow-black/[0.03] dark:shadow-black/20">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm shadow-black/[0.03] md:block dark:shadow-black/20">
         <Table>
           <TableHeader>
             <TableRow>
@@ -408,6 +427,83 @@ export function ContainersPage() {
             )}
           </TableBody>
         </Table>
+      </div>
+
+      {/* Mobile card list: the wide table is unreadable on a phone, so below md
+          each container renders as a stacked card with the same actions. */}
+      <div className="space-y-3 md:hidden">
+        {loading ? (
+          <div className="flex h-24 items-center justify-center rounded-2xl border border-border/70 bg-card text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="flex h-24 items-center justify-center rounded-2xl border border-border/70 bg-card text-center text-muted-foreground">
+            {t("containers.empty")}
+          </div>
+        ) : (
+          visible.map((c) => {
+            const status = (c.status as StatusKey) || "unknown";
+            const key = rowKey(c);
+            return (
+              <div
+                key={key}
+                className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm shadow-black/[0.03] dark:shadow-black/20"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={cn(
+                        "h-2 w-2 shrink-0 rounded-full",
+                        c.running ? "bg-emerald-500" : "bg-muted-foreground/40",
+                      )}
+                      title={c.running ? "running" : "stopped"}
+                    />
+                    <span className="truncate font-semibold">{c.name}</span>
+                  </div>
+                  <Badge variant={statusVariant[status]}>{t(`status.${status}`)}</Badge>
+                </div>
+
+                {aggregate && (
+                  <div className="mt-2">
+                    <Badge variant="muted">{c.hostName}</Badge>
+                  </div>
+                )}
+
+                <div className="mt-2 break-all text-sm">
+                  {c.imageName}
+                  <span className="text-muted-foreground">:{c.imageTag}</span>
+                </div>
+                <div className="mt-1 font-mono text-xs text-muted-foreground">
+                  {shortDigest(c.currentDigest)}
+                </div>
+
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Switch
+                      checked={c.autoUpdate}
+                      disabled={c.labelEnabled}
+                      onCheckedChange={(v) => onToggleAuto(c, v)}
+                      title={c.labelEnabled ? t("containers.labelManaged") : undefined}
+                    />
+                    {t("containers.col.auto")}
+                  </label>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busyKey === key || !c.updateAvailable}
+                    onClick={() => setConfirm({ kind: "one", target: c })}
+                  >
+                    {busyKey === key ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      t("containers.update")
+                    )}
+                  </Button>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
 
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2, KeyRound, Download } from "lucide-react";
+import { Plus, Trash2, KeyRound, Download, CheckCircle2, XCircle, AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,7 +28,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
-import { api, ApiError, type Credential } from "@/lib/api";
+import { api, ApiError, type Credential, type CredentialVerifyResult } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 // Provider presets. The registry host MUST match what the watchtower engine
 // looks up at pull/detect time: it normalizes "docker.io" -> "index.docker.io"
@@ -40,6 +41,17 @@ const PROVIDER_REGISTRY: Record<Exclude<Provider, "custom">, string> = {
   dockerhub: "index.docker.io",
   github: "ghcr.io",
 };
+
+// scopeFor derives the recommended registry scope for a provider from the
+// username. Scoping the credential to a namespace (e.g. "ghcr.io/<user>") keeps
+// it from being applied to unrelated public images on the same host, which would
+// otherwise make their detection fail. The user can still edit it.
+function scopeFor(provider: Provider, username: string): string {
+  const u = username.trim().toLowerCase();
+  if (provider === "github") return u ? `ghcr.io/${u}` : PROVIDER_REGISTRY.github;
+  if (provider === "dockerhub") return PROVIDER_REGISTRY.dockerhub;
+  return "";
+}
 
 export function CredentialsPage() {
   const { t } = useTranslation();
@@ -55,6 +67,9 @@ export function CredentialsPage() {
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  // Result of the last manual Verify probe, cleared whenever the form changes.
+  const [verifyResult, setVerifyResult] = useState<CredentialVerifyResult | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -71,10 +86,21 @@ export function CredentialsPage() {
     load();
   }, [load]);
 
-  // Selecting a provider fills the registry host; Custom lets the user type it.
+  // Selecting a provider fills the registry scope; Custom lets the user type it.
+  // GitHub derives a namespace scope from the username so the token isn't applied
+  // to unrelated public ghcr.io images.
   function onProviderChange(p: Provider) {
     setProvider(p);
-    if (p !== "custom") setRegistry(PROVIDER_REGISTRY[p]);
+    setVerifyResult(null);
+    if (p !== "custom") setRegistry(scopeFor(p, username));
+  }
+
+  // Typing the username re-derives the scope for providers that namespace by user
+  // (GitHub). The registry field stays user-editable.
+  function onUsernameChange(value: string) {
+    setUsername(value);
+    setVerifyResult(null);
+    if (provider === "github") setRegistry(scopeFor("github", value));
   }
 
   function openAdd() {
@@ -82,7 +108,21 @@ export function CredentialsPage() {
     setRegistry(PROVIDER_REGISTRY.dockerhub);
     setUsername("");
     setPassword("");
+    setVerifyResult(null);
     setAdding(true);
+  }
+
+  async function verify() {
+    setVerifying(true);
+    setVerifyResult(null);
+    try {
+      const res = await api.verifyCredential(registry.trim(), username, password);
+      setVerifyResult(res);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setVerifying(false);
+    }
   }
 
   async function save() {
@@ -241,14 +281,20 @@ export function CredentialsPage() {
                 id="reg"
                 placeholder={t("credentials.registryPlaceholder")}
                 value={registry}
-                onChange={(e) => setRegistry(e.target.value)}
-                disabled={provider !== "custom"}
+                onChange={(e) => {
+                  setRegistry(e.target.value);
+                  setVerifyResult(null);
+                }}
               />
-              <p className="text-xs text-muted-foreground">{t("credentials.registryHint")}</p>
+              <p className="text-xs text-muted-foreground">{t("credentials.registryScopeHint")}</p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="cuser">{t("credentials.username")}</Label>
-              <Input id="cuser" value={username} onChange={(e) => setUsername(e.target.value)} />
+              <Input
+                id="cuser"
+                value={username}
+                onChange={(e) => onUsernameChange(e.target.value)}
+              />
               {usernameHint && <p className="text-xs text-muted-foreground">{usernameHint}</p>}
             </div>
             <div className="space-y-2">
@@ -257,18 +303,61 @@ export function CredentialsPage() {
                 id="cpass"
                 type="password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setVerifyResult(null);
+                }}
               />
               <p className="text-xs text-muted-foreground">{passwordHint}</p>
             </div>
+
+            {verifyResult && (
+              <div
+                className={cn(
+                  "flex items-start gap-2 rounded-lg border px-3 py-2 text-sm",
+                  verifyResult.status === "valid" &&
+                    "border-success/40 bg-success/10 text-success",
+                  verifyResult.status === "invalid" &&
+                    "border-destructive/40 bg-destructive/10 text-destructive",
+                  verifyResult.status === "unknown" &&
+                    "border-warning/40 bg-warning/10 text-warning",
+                )}
+              >
+                {verifyResult.status === "valid" ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : verifyResult.status === "invalid" ? (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>
+                  {t(`credentials.verify.${verifyResult.status}`)}
+                  {verifyResult.message ? ` — ${verifyResult.message}` : ""}
+                </span>
+              </div>
+            )}
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAdding(false)}>
-              {t("common.cancel")}
+          <DialogFooter className="sm:justify-between">
+            <Button
+              variant="outline"
+              onClick={verify}
+              disabled={verifying || !registry.trim() || !username || !password}
+            >
+              {verifying ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="mr-2 h-4 w-4" />
+              )}
+              {t("credentials.verifyButton")}
             </Button>
-            <Button onClick={save} disabled={saving || !registry.trim() || !username || !password}>
-              {saving ? t("common.saving") : t("common.save")}
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setAdding(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button onClick={save} disabled={saving || !registry.trim() || !username || !password}>
+                {saving ? t("common.saving") : t("common.save")}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
