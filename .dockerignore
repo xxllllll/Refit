@@ -1,0 +1,28 @@
+# Build artifacts rebuilt inside the image — keep them out of the context.
+web/node_modules
+web/dist
+web/*.tsbuildinfo
+**/*.test
+*.db
+*.db-journal
+.DS_Store
+
+# Local tooling / VCS noise
+.git
+.idea
+.vscode
+
+# AI / agent tooling — not needed to build the image.
+.agents
+.claude
+.codex
+.trellis
+.zcode
+AGENTS.md
+
+# Docs & CI — not part of the binary.
+docs
+.github
+README.md
+README.en.md
+SECURITY.md

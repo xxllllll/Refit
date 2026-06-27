@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DockerDog — Harbor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0d1f2d;            /* deep harbor navy */
+    --bg2:#0a1822;
+    --panel:#10293a;
+    --line:#1d3прип24;
+    --line:#1c394d;
+    --ink:#eaf2f7;
+    --dim:#8fa9bb;
+    --faint:#5c7689;
+    --brand:#3ec6c6;         /* buoy teal */
+    --brand-deep:#0f5b5b;
+    --gold:#f0b429;
+    --ok:#3fd07f; --ok-bg:#0f3a2a;
+    --warn:#f0b429; --warn-bg:#3a2f0f;
+    --bad:#f06a6a; --bad-bg:#3a1818;
+    --info:#5aa9ff; --info-bg:#0f2c47;
+    --disp:"IBM Plex Sans",sans-serif; --mono:"IBM Plex Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:
+      linear-gradient(180deg,#102636 0%, var(--bg) 40%, var(--bg2) 100%);
+    color:var(--ink); font-family:var(--disp);
+    -webkit-font-smoothing:antialiased; min-height:100vh; padding:40px 28px 80px;
+  }
+  .wrap{max-width:1120px;margin:0 auto}
+
+  /* ---------- BRAND LOCKUP ---------- */
+  .brand-hero{
+    border:1px solid var(--line); border-radius:4px;
+    background:linear-gradient(180deg,#11293a,#0c1e2b);
+    padding:38px 40px; margin-bottom:34px; position:relative; overflow:hidden;
+  }
+  .brand-hero::before{
+    content:"";position:absolute;inset:0;
+    background-image:
+      repeating-linear-gradient(90deg,transparent,transparent 59px,rgba(62,198,198,.08) 59px,rgba(62,198,198,.08) 60px);
+  }
+  .corner{position:absolute;width:14px;height:14px;border:1.5px solid var(--brand);opacity:.6}
+  .corner.tl{top:14px;left:14px;border-right:none;border-bottom:none}
+  .corner.tr{top:14px;right:14px;border-left:none;border-bottom:none}
+  .corner.bl{bottom:14px;left:14px;border-right:none;border-top:none}
+  .corner.br{bottom:14px;right:14px;border-left:none;border-top:none}
+  .lockup{display:flex;align-items:center;gap:22px;position:relative;z-index:1}
+  .mark{width:66px;height:66px;flex:none}
+  .wordmark{font-weight:700;font-size:40px;letter-spacing:-1px;line-height:1}
+  .wordmark .dog{color:var(--brand)}
+  .tagline{font-family:var(--mono);font-size:11.5px;color:var(--dim);letter-spacing:1.5px;margin-top:9px;text-transform:uppercase}
+  .scales{display:flex;gap:14px;align-items:center;position:relative;z-index:1;margin-top:30px;flex-wrap:wrap}
+  .chip{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:3px;padding:9px 14px;background:var(--bg2)}
+  .chip span{font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .concept{position:relative;z-index:1;margin-top:24px;max-width:580px;font-size:13.5px;line-height:1.65;color:var(--dim)}
+  .concept b{color:var(--ink);font-weight:600}
+
+  /* ---------- DASHBOARD PREVIEW ---------- */
+  .app{border:1px solid var(--line);border-radius:4px;overflow:hidden;display:grid;grid-template-columns:212px 1fr;min-height:540px;background:var(--panel)}
+  .side{background:var(--bg2);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:3px}
+  .side .brandrow{display:flex;align-items:center;gap:10px;padding:6px 8px 20px}
+  .side .brandrow .wm{font-weight:700;font-size:17px;letter-spacing:-.4px}
+  .side .brandrow .wm .dog{color:var(--brand)}
+  .navi{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:3px;color:var(--dim);font-size:13.5px;font-weight:500;cursor:pointer;border-left:2px solid transparent}
+  .navi.on{background:var(--info-bg);color:var(--brand);border-left:2px solid var(--brand)}
+  .navi:not(.on):hover{background:#0e2433;color:var(--ink)}
+  .navi .ic{width:16px;height:16px;flex:none}
+  .navi.admin{color:var(--faint)}
+  .main{display:flex;flex-direction:column}
+  .topbar{height:58px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px;background:var(--bg2)}
+  .who{font-family:var(--mono);font-size:12px;color:var(--dim)}
+  .who .role{background:var(--info-bg);color:var(--brand);padding:2px 8px;border-radius:3px;margin-left:9px;font-size:10px;border:1px solid var(--line)}
+  .body{padding:24px 22px;overflow:auto}
+  .head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px;margin-bottom:20px}
+  .head h1{font-size:25px;font-weight:600;letter-spacing:-.5px;display:flex;align-items:center;gap:10px}
+  .head h1::before{content:"";width:6px;height:22px;background:var(--brand);display:inline-block}
+  .head p{font-family:var(--mono);font-size:11.5px;color:var(--dim);margin-top:8px;margin-left:16px}
+  .head p .hl{color:var(--gold)}
+  .actions{display:flex;gap:9px}
+  .btn{font-family:var(--mono);font-weight:500;font-size:12px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);padding:9px 14px;border-radius:3px;cursor:pointer;display:flex;align-items:center;gap:7px}
+  .btn:hover{border-color:var(--brand);color:var(--brand)}
+  .btn.primary{background:var(--brand);color:#04201f;border-color:var(--brand);font-weight:600}
+  .btn.primary:hover{filter:brightness(1.08);color:#04201f}
+  .card{border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--bg2)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  thead th{text-align:left;font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--faint);font-weight:500;padding:12px 16px;border-bottom:1px solid var(--line)}
+  tbody td{padding:13px 16px;border-bottom:1px solid #142d3d}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr:hover{background:#0e2433}
+  .cname{display:flex;align-items:center;gap:10px;font-weight:600}
+  .led{width:7px;height:7px;flex:none;transform:rotate(45deg)}
+  .led.on{background:var(--ok);box-shadow:0 0 7px var(--ok)}
+  .led.off{background:var(--faint)}
+  .img{font-family:var(--mono);font-size:12px}
+  .img .tag{color:var(--dim)}
+  .dig{font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+  .pill{font-family:var(--mono);font-size:10px;font-weight:600;padding:3px 9px;border-radius:3px;letter-spacing:.5px;text-transform:uppercase}
+  .pill.ok{background:var(--ok-bg);color:var(--ok)}
+  .pill.up{background:var(--warn-bg);color:var(--warn)}
+  .pill.run{background:var(--info-bg);color:var(--info)}
+  .pill.err{background:var(--bad-bg);color:var(--bad)}
+  .toggle{width:34px;height:18px;border-radius:3px;background:#1d3a4d;position:relative;display:inline-block;transition:.2s}
+  .toggle.on{background:var(--brand-deep)}
+  .toggle i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:2px;background:#fff;transition:.2s}
+  .toggle.on i{left:18px;background:var(--brand)}
+  .mini{font-family:var(--mono);font-weight:500;font-size:11.5px;border:1px solid var(--line);background:transparent;color:var(--ink);padding:5px 12px;border-radius:3px;cursor:pointer}
+  .mini:hover{border-color:var(--brand);color:var(--brand)}
+  .mini:disabled{opacity:.3;cursor:default}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ========== BRAND LOCKUP ========== -->
+  <div class="brand-hero">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div class="lockup">
+      <!-- HARBOR MARK: a dog-head formed inside a hexagonal "shipping container / port badge" -->
+      <svg class="mark" viewBox="0 0 64 64" fill="none">
+        <path d="M32 3 L57 17 V47 L32 61 L7 47 V17 Z" fill="#0c1e2b" stroke="#3ec6c6" stroke-width="2.5"/>
+        <!-- ears -->
+        <path d="M20 22 L17 14 L27 19 Z" fill="#3ec6c6"/>
+        <path d="M44 22 L47 14 L37 19 Z" fill="#3ec6c6"/>
+        <!-- head silhouette -->
+        <path d="M22 22 H42 V36 C42 43 37 47 32 47 C27 47 22 43 22 36 Z" fill="none" stroke="#3ec6c6" stroke-width="2.5" stroke-linejoin="round"/>
+        <!-- eyes as portholes -->
+        <circle cx="28" cy="31" r="2.2" fill="#3ec6c6"/>
+        <circle cx="36" cy="31" r="2.2" fill="#3ec6c6"/>
+        <!-- snout -->
+        <path d="M29 39 H35" stroke="#3ec6c6" stroke-width="2.5" stroke-linecap="round"/>
+        <circle cx="32" cy="39" r="2.6" fill="#f0b429"/>
+      </svg>
+      <div>
+        <div class="wordmark">Docker<span class="dog">Dog</span></div>
+        <div class="tagline">container registry · watch · update · verify</div>
+      </div>
+    </div>
+
+    <div class="scales">
+      <div class="chip">
+        <svg width="22" height="22" viewBox="0 0 64 64" fill="none"><path d="M32 3 L57 17 V47 L32 61 L7 47 V17 Z" fill="#3ec6c6"/><path d="M22 22 H42 V36 C42 43 37 47 32 47 C27 47 22 43 22 36 Z" fill="none" stroke="#0c1e2b" stroke-width="3"/><circle cx="28" cy="31" r="2.2" fill="#0c1e2b"/><circle cx="36" cy="31" r="2.2" fill="#0c1e2b"/></svg>
+        <span>favicon · solid</span>
+      </div>
+      <div class="chip">
+        <svg width="30" height="30" viewBox="0 0 64 64" fill="none"><path d="M32 3 L57 17 V47 L32 61 L7 47 V17 Z" fill="#0c1e2b" stroke="#3ec6c6" stroke-width="3"/><path d="M22 22 H42 V36 C42 43 37 47 32 47 C27 47 22 43 22 36 Z" fill="none" stroke="#3ec6c6" stroke-width="3"/><circle cx="32" cy="39" r="2.6" fill="#f0b429"/></svg>
+        <span>app icon · badge</span>
+      </div>
+      <div class="chip" style="background:var(--brand)"><span style="color:#04201f;font-weight:700">accent #3EC6C6</span></div>
+      <div class="chip"><span style="color:var(--ink)">IBM Plex Sans + Mono</span></div>
+    </div>
+
+    <p class="concept"><b>Idea:</b> DockerDog as harbormaster. The mark is an alert dog-head engineered inside a hexagonal port badge — eyes as portholes, nose as a gold buoy. Precise, blueprint-grade layout: hairline grid, square status diamonds, monospace metadata, surveyor's corner brackets. Teal-on-navy reads as <b>infrastructure-grade and trustworthy</b> without being cold. The serious-but-crafted middle ground.</p>
+  </div>
+
+  <!-- ========== DASHBOARD ========== -->
+  <div class="app">
+    <aside class="side">
+      <div class="brandrow">
+        <svg width="26" height="26" viewBox="0 0 64 64" fill="none"><path d="M32 3 L57 17 V47 L32 61 L7 47 V17 Z" fill="#0c1e2b" stroke="#3ec6c6" stroke-width="3"/><path d="M22 22 H42 V36 C42 43 37 47 32 47 C27 47 22 43 22 36 Z" fill="none" stroke="#3ec6c6" stroke-width="3"/><circle cx="32" cy="39" r="2.6" fill="#f0b429"/></svg>
+        <span class="wm">Docker<span class="dog">Dog</span></span>
+      </div>
+      <div class="navi on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Containers</div>
+      <div class="navi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="6" rx="1"/><rect x="2" y="15" width="20" height="6" rx="1"/></svg>Hosts</div>
+      <div class="navi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>Approvals</div>
+      <div class="navi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>History</div>
+      <div class="navi admin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.6 7.6a5 5 0 11-7 7 5 5 0 017-7z"/></svg>Credentials</div>
+      <div class="navi admin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 016-6"/></svg>Users</div>
+      <div style="flex:1"></div>
+      <div class="navi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L16.5 2h-4l-.3 2.5a7 7 0 00-1.7 1l-2.4-1-2 3.5 2 1.5a7 7 0 000 2l-2 1.5 2 3.5 2.4-1a7 7 0 001.7 1l.3 2.5h4l.3-2.5a7 7 0 001.7-1l2.4 1 2-3.5-2-1.5z"/></svg>Settings</div>
+    </aside>
+
+    <div class="main">
+      <div class="topbar">
+        <div></div>
+        <div class="who">admin<span class="role">ADMIN</span></div>
+      </div>
+      <div class="body">
+        <div class="head">
+          <div>
+            <h1>Containers</h1>
+            <p>12 tracked · <span class="hl">2 updates available</span> · last scan 14:32:07 UTC</p>
+          </div>
+          <div class="actions">
+            <button class="btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 11-2.1-9.4L23 10"/></svg>Scan now</button>
+            <button class="btn primary"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 19V5M5 12l7-7 7 7"/></svg>Update all (2)</button>
+          </div>
+        </div>
+        <div class="card">
+        <table>
+          <thead><tr><th>Name</th><th>Image</th><th>Digest</th><th>Status</th><th>Auto</th><th></th></tr></thead>
+          <tbody>
+            <tr><td><div class="cname"><span class="led on"></span>nginx-proxy</div></td><td class="img">nginx<span class="tag">:1.25</span></td><td class="dig">sha256:9f2c…b1e</td><td><span class="pill ok">up to date</span></td><td><span class="toggle on"><i></i></span></td><td><button class="mini" disabled>Update</button></td></tr>
+            <tr><td><div class="cname"><span class="led on"></span>postgres-main</div></td><td class="img">postgres<span class="tag">:16.2</span></td><td class="dig">sha256:3a7d…c40</td><td><span class="pill up">update ready</span></td><td><span class="toggle"><i></i></span></td><td><button class="mini">Update</button></td></tr>
+            <tr><td><div class="cname"><span class="led on"></span>redis-cache</div></td><td class="img">redis<span class="tag">:7.2</span></td><td class="dig">sha256:e81f…2aa</td><td><span class="pill ok">up to date</span></td><td><span class="toggle on"><i></i></span></td><td><button class="mini" disabled>Update</button></td></tr>
+            <tr><td><div class="cname"><span class="led off"></span>grafana</div></td><td class="img">grafana<span class="tag">:10.4</span></td><td class="dig">sha256:7b00…91d</td><td><span class="pill up">update ready</span></td><td><span class="toggle on"><i></i></span></td><td><button class="mini">Update</button></td></tr>
+            <tr><td><div class="cname"><span class="led on"></span>api-gateway</div></td><td class="img">caddy<span class="tag">:2.7</span></td><td class="dig">sha256:c2da…7f5</td><td><span class="pill run">updating…</span></td><td><span class="toggle on"><i></i></span></td><td><button class="mini" disabled>Update</button></td></tr>
+            <tr><td><div class="cname"><span class="led off"></span>worker-batch</div></td><td class="img">python<span class="tag">:3.12</span></td><td class="dig">sha256:f44a…0bc</td><td><span class="pill err">failed</span></td><td><span class="toggle"><i></i></span></td><td><button class="mini">Retry</button></td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

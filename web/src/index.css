@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+/* Self-hosted fonts (airgap-safe; bundled at build time).
+   Fetch (light): Outfit + Space Mono. Sentinel (dark): Archivo + JetBrains Mono. */
+@import "@fontsource-variable/outfit";
+@import "@fontsource/space-mono/400.css";
+@import "@fontsource/space-mono/700.css";
+@import "@fontsource-variable/archivo";
+@import "@fontsource-variable/jetbrains-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ──────────────────────────────────────────────────────────────────────────
+   DockerDog — two faithful skins, switched by theme.
+   Light = "Fetch":     warm bone paper · coral · Outfit · friendly, rounded.
+   Dark  = "Sentinel":  near-black console · signal-green · Archivo · tactical.
+   Channels are bare HSL so hsl(var(--x)) and hsl(var(--x) / <a>) both work.
+   ────────────────────────────────────────────────────────────────────────── */
+:root {
+  --background: 47 30% 95%;
+  --foreground: 34 14% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 34 14% 10%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 34 14% 10%;
+  --primary: 14 100% 58%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 40 25% 92%;
+  --secondary-foreground: 34 14% 18%;
+  --muted: 40 22% 92%;
+  --muted-foreground: 37 9% 38%;
+  --accent: 38 30% 90%;
+  --accent-foreground: 34 14% 18%;
+  --destructive: 0 64% 53%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 146 67% 37%;
+  --warning: 39 90% 41%;
+  --border: 40 25% 87%;
+  --input: 40 25% 85%;
+  --ring: 14 100% 58%;
+
+  /* Semantic status tokens — saturated fg + soft bg pair for pills/LEDs. */
+  --ok: 146 67% 35%;
+  --ok-soft: 142 50% 91%;
+  --warn: 39 90% 38%;
+  --warn-soft: 43 83% 89%;
+  --bad: 0 64% 51%;
+  --bad-soft: 0 76% 93%;
+  --running: 219 84% 56%;
+  --running-soft: 219 94% 94%;
+
+  /* Brand-soft used for active nav / chips. */
+  --primary-soft: 16 100% 93%;
+
+  --radius: 0.85rem;
+
+  /* Fetch typography. CJK falls through to system fonts so 中文 stays crisp. */
+  --font-display: "Outfit Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Outfit Variable", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    sans-serif;
+  --font-mono: "Space Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
+
+  /* Per-theme background atmosphere (applied on body). */
+  --app-bg:
+    radial-gradient(900px 420px at 108% -8%, hsl(14 100% 90% / 0.9) 0%, transparent 55%),
+    hsl(var(--background));
+}
+
+.dark {
+  --background: 210 37% 7%;
+  --foreground: 210 38% 93%;
+  --card: 212 36% 10%;
+  --card-foreground: 210 38% 93%;
+  --popover: 212 39% 9%;
+  --popover-foreground: 210 38% 93%;
+  --primary: 158 75% 51%;
+  --primary-foreground: 160 84% 7%;
+  --secondary: 209 28% 15%;
+  --secondary-foreground: 210 38% 93%;
+  --muted: 209 26% 14%;
+  --muted-foreground: 207 19% 57%;
+  --accent: 209 28% 16%;
+  --accent-foreground: 210 38% 93%;
+  --destructive: 0 75% 64%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 158 75% 51%;
+  --warning: 40 100% 65%;
+  --border: 209 31% 17%;
+  --input: 209 31% 20%;
+  --ring: 158 75% 51%;
+
+  --ok: 158 75% 51%;
+  --ok-soft: 158 61% 14%;
+  --warn: 40 100% 65%;
+  --warn-soft: 38 54% 15%;
+  --bad: 0 100% 70%;
+  --bad-soft: 0 43% 18%;
+  --running: 205 100% 68%;
+  --running-soft: 205 64% 17%;
+
+  --primary-soft: 158 61% 14%;
+
+  /* Sentinel typography. */
+  --font-display: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular",
+    "Menlo", "Consolas", monospace;
+
+  --app-bg:
+    radial-gradient(1100px 520px at 82% -12%, hsl(205 60% 22% / 0.55) 0%, transparent 60%),
+    hsl(var(--background));
+}
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-primary-soft: hsl(var(--primary-soft));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+
+  --color-ok: hsl(var(--ok));
+  --color-ok-soft: hsl(var(--ok-soft));
+  --color-warn: hsl(var(--warn));
+  --color-warn-soft: hsl(var(--warn-soft));
+  --color-bad: hsl(var(--bad));
+  --color-bad-soft: hsl(var(--bad-soft));
+  --color-running: hsl(var(--running));
+  --color-running-soft: hsl(var(--running-soft));
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+* {
+  border-color: hsl(var(--border));
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--app-bg) fixed;
+  color: hsl(var(--foreground));
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Display font for headings with theme-appropriate tracking. */
+h1, h2, h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+.dark h1, .dark h2, .dark h3 {
+  letter-spacing: -0.01em;
+}
+
+/* subtle themed scrollbar */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.5);
+}
