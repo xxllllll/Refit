@@ -186,6 +186,35 @@ func TestUpdateOneManual(t *testing.T) {
 	}
 }
 
+// UpdateNamesHost (the "update stack" action) updates exactly the named
+// containers under the single-flight lock and records one manual event each.
+func TestUpdateNamesHost(t *testing.T) {
+	w := &fakeWorker{
+		views: []engine.ContainerView{
+			{Name: "web", ImageName: "img", ImageTag: "latest", ComposeProject: "blog", ComposeService: "web"},
+			{Name: "db", ImageName: "img", ImageTag: "latest", ComposeProject: "blog", ComposeService: "db"},
+			{Name: "other", ImageName: "img", ImageTag: "latest", ComposeProject: "unrelated"},
+		},
+	}
+	o, st := newTestOrch(t, w)
+
+	res, err := o.UpdateNamesHost(context.Background(), store.LocalHostID, []string{"web", "db"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 {
+		t.Fatalf("results = %d, want 2", len(res))
+	}
+	// Only the named members were updated, not the unrelated container.
+	if len(w.updated) != 2 || w.updated[0] != "web" || w.updated[1] != "db" {
+		t.Errorf("updated = %v, want [web db]", w.updated)
+	}
+	_, total, _ := st.ListEvents(0, 0, 50)
+	if total != 2 {
+		t.Errorf("want 2 events, got %d", total)
+	}
+}
+
 // Approval policy: auto-eligible stale containers create a pending approval
 // instead of updating immediately.
 func TestApprovalGating(t *testing.T) {

@@ -226,14 +226,29 @@ func filterFor(names []string) wt.Filter {
 func toView(c wt.Container) ContainerView {
 	imageName, tag := splitImageTag(c.ImageName())
 	enabled, hasLabel := c.Enabled()
+	project, service := composeLabels(c)
 	return ContainerView{
-		Name:          strings.TrimPrefix(c.Name(), "/"),
-		ImageName:     imageName,
-		ImageTag:      tag,
-		CurrentDigest: currentDigest(c),
-		Running:       c.IsRunning(),
-		LabelEnabled:  hasLabel && enabled,
+		Name:           strings.TrimPrefix(c.Name(), "/"),
+		ImageName:      imageName,
+		ImageTag:       tag,
+		CurrentDigest:  currentDigest(c),
+		Running:        c.IsRunning(),
+		LabelEnabled:   hasLabel && enabled,
+		ComposeProject: project,
+		ComposeService: service,
 	}
+}
+
+// composeLabels extracts the Docker Compose project/service labels from a
+// container's config, returning empty strings when the container was not
+// started by Compose.
+func composeLabels(c wt.Container) (project, service string) {
+	info := c.ContainerInfo()
+	if info == nil || info.Config == nil {
+		return "", ""
+	}
+	return info.Config.Labels["com.docker.compose.project"],
+		info.Config.Labels["com.docker.compose.service"]
 }
 
 // currentDigest extracts the repo digest of the running image, if known.

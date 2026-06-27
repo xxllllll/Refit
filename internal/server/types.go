@@ -17,6 +17,10 @@ type ContainerDTO struct {
 	LabelEnabled    bool      `json:"labelEnabled"`
 	PrefSet         bool      `json:"prefSet"`
 	LastCheckedAt   time.Time `json:"lastCheckedAt"`
+	// ComposeProject / ComposeService are the Docker Compose stack the container
+	// belongs to (empty for non-Compose containers). The UI groups by them.
+	ComposeProject  string    `json:"composeProject,omitempty"`
+	ComposeService  string    `json:"composeService,omitempty"`
 }
 
 // DetectSummary is returned by a detection pass.

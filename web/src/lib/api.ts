@@ -76,6 +76,11 @@ export interface Container {
   labelEnabled: boolean;
   prefSet: boolean;
   lastCheckedAt: string;
+  /** Docker Compose project/service the container belongs to. Empty for
+   *  containers not started by Compose (plain `docker run`). Used to group rows
+   *  by stack. */
+  composeProject?: string;
+  composeService?: string;
 }
 
 export interface DetectionRun {
@@ -233,6 +238,15 @@ export const api = {
         ? "/api/containers/update-all?hostId=0"
         : withHost("/api/containers/update-all", hostId),
     ),
+  // Update a specific set of containers on one host (the "update stack" action
+  // for a Compose project). Always single-host: a stack is keyed by (host,
+  // project), so hostId is the concrete host, never the ALL_HOSTS sentinel.
+  updateStack: (names: string[], hostId?: number) =>
+    req<{ results: UpdateResult[] }>(
+      "POST",
+      withHost("/api/containers/update-stack", hostId),
+      { names },
+    ),
   setAutoUpdate: (name: string, autoUpdate: boolean, hostId?: number) =>
     req<{ name: string; autoUpdate: boolean }>(
       "PUT",
@@ -258,6 +272,14 @@ export const api = {
       "/api/hosts",
       { name, address, token },
     ),
+  // Rename (and, for agent hosts, optionally re-point) a host. Blank address/
+  // token are left unchanged server-side, so a rename can send just the name.
+  updateHost: (id: number, name: string, address?: string, token?: string) =>
+    req<{ id: number; name: string; address?: string }>("PATCH", `/api/hosts/${id}`, {
+      name,
+      address: address ?? "",
+      token: token ?? "",
+    }),
   deleteHost: (id: number) => req<{ status: string }>("DELETE", `/api/hosts/${id}`),
 
   // Approvals.

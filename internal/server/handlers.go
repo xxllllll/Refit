@@ -174,6 +174,38 @@ func (s *Server) handleUpdateAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": res})
 }
 
+type updateNamesReq struct {
+	Names []string `json:"names"`
+}
+
+// handleUpdateStack updates a specific set of containers on one host (the
+// "update stack" action for a Compose project). The host is taken from the
+// usual hostId query param; the container names come from the body. Runs under
+// the orchestrator's single-flight lock so it can't interleave with a scheduled
+// pass.
+func (s *Server) handleUpdateStack(w http.ResponseWriter, r *http.Request) {
+	var req updateNamesReq
+	if err := decodeJSON(r, &req); err != nil || len(req.Names) == 0 {
+		writeErr(w, http.StatusBadRequest, "container names required")
+		return
+	}
+	actor := auth.UserFromContext(r.Context())
+	var actorID uint
+	if actor != nil {
+		actorID = actor.ID
+	}
+	res, err := s.orch.UpdateNamesHost(r.Context(), hostIDParam(r), req.Names, actorID)
+	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			writeErr(w, http.StatusConflict, "a detect/update pass is already running")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": res})
+}
+
 type autoUpdateReq struct {
 	AutoUpdate bool `json:"autoUpdate"`
 }
@@ -403,6 +435,82 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": h.ID, "name": h.Name, "address": h.Address, "agentVersion": version,
 	})
+}
+
+type updateHostReq struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Token   string `json:"token"`
+}
+
+// handleUpdateHost edits a host. The local host (id 1) is rename-only; agent
+// hosts may also change address/token (a blank field is left unchanged so a
+// rename need not re-send the token). When an agent's address or token changes,
+// the live worker is re-probed and re-registered so the new endpoint takes
+// effect immediately.
+func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid host id")
+		return
+	}
+	var req updateHostReq
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.Address = strings.TrimRight(strings.TrimSpace(req.Address), "/")
+	if req.Name == "" {
+		writeErr(w, http.StatusBadRequest, "host name required")
+		return
+	}
+
+	h, err := s.store.GetHost(uint(id))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h == nil {
+		writeErr(w, http.StatusNotFound, "host not found")
+		return
+	}
+
+	// For agent hosts, if the endpoint or token changed, probe the new target
+	// before persisting so we fail fast on a bad address/token.
+	if h.Kind == store.HostKindAgent {
+		newAddr := req.Address
+		if newAddr == "" {
+			newAddr = h.Address
+		}
+		newToken := req.Token
+		if newToken == "" {
+			newToken = h.Token
+		}
+		if newAddr != h.Address || newToken != h.Token {
+			rw := engine.NewRemoteWorker(newAddr, newToken)
+			if _, perr := rw.Ping(r.Context()); perr != nil {
+				writeErr(w, http.StatusBadGateway, "cannot reach agent: "+perr.Error())
+				return
+			}
+			if err := s.store.UpdateHost(uint(id), req.Name, newAddr, newToken); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			s.reg.Set(uint(id), rw)
+			s.hub.emit(EvtContainersDirty, nil)
+			writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": req.Name, "address": newAddr})
+			return
+		}
+	}
+
+	// Rename-only (local host, or agent with unchanged endpoint).
+	if err := s.store.UpdateHost(uint(id), req.Name, "", ""); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.hub.emit(EvtContainersDirty, nil)
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": req.Name})
 }
 
 func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {

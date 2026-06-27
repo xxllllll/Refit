@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2, Loader2, Server, HardDrive } from "lucide-react";
+import { Plus, Trash2, Loader2, Server, HardDrive, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,6 +33,11 @@ export function HostsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Host | null>(null);
+
+  // Rename dialog: the host being renamed and the draft name.
+  const [renameTarget, setRenameTarget] = useState<Host | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [renaming, setRenaming] = useState(false);
 
   // Add-host form.
   const [name, setName] = useState("");
@@ -86,6 +91,31 @@ export function HostsPage() {
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : String(err));
+    }
+  }
+
+  function openRename(h: Host) {
+    setRenameTarget(h);
+    setRenameName(h.name);
+  }
+
+  async function doRename() {
+    if (!renameTarget) return;
+    const next = renameName.trim();
+    if (!next || next === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenaming(true);
+    try {
+      await api.updateHost(renameTarget.id, next);
+      toast.success(t("hosts.renamed"));
+      setRenameTarget(null);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setRenaming(false);
     }
   }
 
@@ -163,6 +193,14 @@ export function HostsPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => openRename(h)}
+                        title={t("hosts.rename")}
+                      >
+                        <Pencil className="h-4 w-4 text-muted-foreground" />
+                      </Button>
                       {!isLocal && (
                         <Button
                           size="icon"
@@ -261,6 +299,42 @@ export function HostsPage() {
               }}
             >
               {t("common.delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename host */}
+      <Dialog open={!!renameTarget} onOpenChange={(o) => !o && setRenameTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("hosts.renameTitle")}</DialogTitle>
+            <DialogDescription>{t("hosts.renameDesc")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="rename-host">{t("hosts.name")}</Label>
+            <Input
+              id="rename-host"
+              value={renameName}
+              onChange={(e) => setRenameName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") doRename();
+              }}
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameTarget(null)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              onClick={doRename}
+              disabled={
+                renaming || !renameName.trim() || renameName.trim() === renameTarget?.name
+              }
+            >
+              {renaming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {t("common.save")}
             </Button>
           </DialogFooter>
         </DialogContent>

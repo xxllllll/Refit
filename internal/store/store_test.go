@@ -161,6 +161,63 @@ func TestHosts(t *testing.T) {
 	}
 }
 
+func TestUpdateHost(t *testing.T) {
+	s := newTestStore(t)
+
+	// Rename the local host: name changes, kind stays local.
+	if err := s.UpdateHost(LocalHostID, "home-server", "", ""); err != nil {
+		t.Fatalf("UpdateHost(local rename): %v", err)
+	}
+	local, _ := s.GetHost(LocalHostID)
+	if local.Name != "home-server" {
+		t.Fatalf("local name = %q, want home-server", local.Name)
+	}
+	if local.Kind != HostKindLocal {
+		t.Fatalf("local kind changed to %q", local.Kind)
+	}
+
+	// Local host ignores address/token edits (it uses the mounted docker.sock).
+	if err := s.UpdateHost(LocalHostID, "home-server", "http://x:1", "tok"); err != nil {
+		t.Fatalf("UpdateHost(local addr): %v", err)
+	}
+	local, _ = s.GetHost(LocalHostID)
+	if local.Address != "" || local.Token != "" {
+		t.Fatalf("local host gained address/token: %+v", local)
+	}
+
+	// Agent host: rename keeps address/token; blank fields are left unchanged.
+	h := &Host{Name: "edge", Kind: HostKindAgent, Address: "http://10.0.0.5:8080", Token: "secret"}
+	if err := s.CreateHost(h); err != nil {
+		t.Fatalf("CreateHost: %v", err)
+	}
+	if err := s.UpdateHost(h.ID, "edge-renamed", "", ""); err != nil {
+		t.Fatalf("UpdateHost(agent rename): %v", err)
+	}
+	got, _ := s.GetHost(h.ID)
+	if got.Name != "edge-renamed" || got.Address != "http://10.0.0.5:8080" || got.Token != "secret" {
+		t.Fatalf("agent rename clobbered fields: %+v", got)
+	}
+
+	// Agent host: address/token can be re-pointed.
+	if err := s.UpdateHost(h.ID, "edge-renamed", "http://10.0.0.9:9090", "secret2"); err != nil {
+		t.Fatalf("UpdateHost(agent repoint): %v", err)
+	}
+	got, _ = s.GetHost(h.ID)
+	if got.Address != "http://10.0.0.9:9090" || got.Token != "secret2" {
+		t.Fatalf("agent repoint not applied: %+v", got)
+	}
+
+	// Blank name leaves the name unchanged (same "blank = unchanged" rule as
+	// address/token). Non-empty validation is enforced by the HTTP handler.
+	if err := s.UpdateHost(h.ID, "", "", ""); err != nil {
+		t.Fatalf("UpdateHost(blank name): %v", err)
+	}
+	got, _ = s.GetHost(h.ID)
+	if got.Name != "edge-renamed" {
+		t.Fatalf("blank name changed the name to %q", got.Name)
+	}
+}
+
 func TestContainerPrefsHostScoped(t *testing.T) {
 	s := newTestStore(t)
 

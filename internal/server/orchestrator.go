@@ -114,16 +114,18 @@ func (o *Orchestrator) ListContainers(ctx context.Context, hostID uint) ([]Conta
 	out := make([]ContainerDTO, 0, len(views))
 	for _, v := range views {
 		dto := ContainerDTO{
-			HostID:        hostID,
-			HostName:      hostName,
-			Name:          v.Name,
-			ImageName:     v.ImageName,
-			ImageTag:      v.ImageTag,
-			CurrentDigest: v.CurrentDigest,
-			Running:       v.Running,
-			LabelEnabled:  v.LabelEnabled,
-			AutoUpdate:    prefs[v.Name] || v.LabelEnabled,
-			PrefSet:       prefs[v.Name],
+			HostID:         hostID,
+			HostName:       hostName,
+			Name:           v.Name,
+			ImageName:      v.ImageName,
+			ImageTag:       v.ImageTag,
+			CurrentDigest:  v.CurrentDigest,
+			Running:        v.Running,
+			LabelEnabled:   v.LabelEnabled,
+			AutoUpdate:     prefs[v.Name] || v.LabelEnabled,
+			PrefSet:        prefs[v.Name],
+			ComposeProject: v.ComposeProject,
+			ComposeService: v.ComposeService,
 		}
 		if c, ok := cacheByName[v.Name]; ok {
 			dto.UpdateAvailable = c.UpdateAvailable
@@ -378,6 +380,24 @@ func (o *Orchestrator) UpdateAllHost(ctx context.Context, hostID uint, actorUser
 		if c.UpdateAvailable {
 			results = append(results, o.updateOneLocked(ctx, hostID, c.Name, store.TriggerManual, actorUserID, pol))
 		}
+	}
+	return results, nil
+}
+
+// UpdateNamesHost updates the named containers on a single host (the "update
+// stack" action: the UI passes the update_available members of one Compose
+// project). Serialized under the single-flight lock — like UpdateAllHost but
+// restricted to an explicit name set — so it never interleaves with a scheduled
+// pass. Unknown names simply yield a "host reports nothing to do" result.
+func (o *Orchestrator) UpdateNamesHost(ctx context.Context, hostID uint, names []string, actorUserID uint) ([]engine.UpdateResult, error) {
+	if !o.tryLock() {
+		return nil, ErrBusy
+	}
+	defer o.unlock()
+	pol := o.loadPolicy()
+	results := make([]engine.UpdateResult, 0, len(names))
+	for _, name := range names {
+		results = append(results, o.updateOneLocked(ctx, hostID, name, store.TriggerManual, actorUserID, pol))
 	}
 	return results, nil
 }

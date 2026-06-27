@@ -1,6 +1,12 @@
 package engine
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/container"
+
+	dockercontainer "github.com/moby/moby/api/types/container"
+)
 
 // scope -> sentinel auth value, so the test asserts which credential was picked.
 func creds(scopes ...string) map[string]string {
@@ -116,5 +122,40 @@ func TestSelectAuth(t *testing.T) {
 				t.Errorf("selectAuth(%q) = %q, want %q", tc.image, got, tc.want)
 			}
 		})
+	}
+}
+
+// mkContainer builds a minimal watchtower container with the given name and
+// labels, sufficient for toView to read compose labels and running state.
+func mkContainer(name string, labels map[string]string) *container.Container {
+	return container.NewContainer(&dockercontainer.InspectResponse{
+		Name:       "/" + name,
+		State:      &dockercontainer.State{Running: true},
+		HostConfig: &dockercontainer.HostConfig{},
+		Config: &dockercontainer.Config{
+			Image:  "nginx:latest",
+			Labels: labels,
+		},
+	}, nil)
+}
+
+func TestToViewComposeLabels(t *testing.T) {
+	// A Compose-managed container exposes project/service.
+	v := toView(mkContainer("web-1", map[string]string{
+		"com.docker.compose.project": "myapp",
+		"com.docker.compose.service": "web",
+	}))
+	if v.Name != "web-1" {
+		t.Errorf("Name = %q, want web-1 (leading slash trimmed)", v.Name)
+	}
+	if v.ComposeProject != "myapp" || v.ComposeService != "web" {
+		t.Errorf("compose = (%q,%q), want (myapp,web)", v.ComposeProject, v.ComposeService)
+	}
+
+	// A plain `docker run` container has no compose labels → empty strings.
+	plain := toView(mkContainer("standalone", map[string]string{}))
+	if plain.ComposeProject != "" || plain.ComposeService != "" {
+		t.Errorf("non-compose container has compose fields: (%q,%q)",
+			plain.ComposeProject, plain.ComposeService)
 	}
 }

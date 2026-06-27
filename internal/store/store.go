@@ -240,6 +240,34 @@ func (s *Store) UpdateHostStatus(id uint, status, version, address string, seen 
 	}).Error
 }
 
+// UpdateHost mutates user-editable fields of a host. The local host (id 1) only
+// allows a Name change (its Address/Token are meaningless — it uses the mounted
+// docker.sock). For agent hosts, empty address/token are left unchanged so a
+// rename-only request need not re-send the token. Name must be non-empty and
+// unique (enforced by the Name unique index).
+func (s *Store) UpdateHost(id uint, name, address, token string) error {
+	h, err := s.GetHost(id)
+	if err != nil {
+		return err
+	}
+	if h == nil {
+		return errors.New("host not found")
+	}
+	updates := map[string]any{"updated_at": time.Now()}
+	if name != "" {
+		updates["name"] = name
+	}
+	if h.Kind != HostKindLocal {
+		if address != "" {
+			updates["address"] = address
+		}
+		if token != "" {
+			updates["token"] = token
+		}
+	}
+	return s.db.Model(&Host{}).Where("id = ?", id).Updates(updates).Error
+}
+
 // DeleteHost removes a host and its container-scoped rows. The local host
 // (id 1) cannot be deleted.
 func (s *Store) DeleteHost(id uint) error {

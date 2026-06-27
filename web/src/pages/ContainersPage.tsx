@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, ArrowUpCircle, Loader2, ArrowUp, ArrowDown, ChevronsUpDown } from "lucide-react";
+import {
+  RefreshCw,
+  ArrowUpCircle,
+  Loader2,
+  ArrowUp,
+  ArrowDown,
+  ChevronsUpDown,
+  ChevronRight,
+  ChevronDown,
+  Boxes,
+  Package,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -50,7 +61,8 @@ const statusVariant: Record<StatusKey, "success" | "warning" | "info" | "destruc
   unknown: "muted",
 };
 
-// Sortable columns. "host" is only meaningful (and shown) in the aggregate view.
+// Sortable columns. "host" is only meaningful (and shown) in the flat aggregate
+// view; in the grouped view the host is the group dimension, not a row column.
 type SortKey = "host" | "name" | "image" | "digest" | "status";
 type SortDir = "asc" | "desc";
 
@@ -69,6 +81,27 @@ const statusRank: Record<StatusKey, number> = {
 // unique per host, so the aggregate view must key by (hostId, name).
 const rowKey = (c: Container) => `${c.hostId}/${c.name}`;
 
+// A Compose stack (or the per-host "independent" pseudo-stack) on one host.
+// Keyed by (hostId, project) because project names can collide across hosts.
+interface Group {
+  key: string;
+  hostId: number;
+  hostName: string;
+  project: string; // "" => independent (non-Compose) containers
+  containers: Container[];
+  availableCount: number;
+  availableNames: string[];
+  failedCount: number;
+}
+
+const groupKey = (hostId: number, project: string) => `${hostId}::${project}`;
+
+type Confirm =
+  | { kind: "one"; target: Container }
+  | { kind: "all" }
+  | { kind: "stack"; group: Group }
+  | null;
+
 export function ContainersPage() {
   const { t } = useTranslation();
   const [hosts, setHosts] = useState<Host[]>([]);
@@ -78,10 +111,12 @@ export function ContainersPage() {
   const [detecting, setDetecting] = useState(false);
   const [filter, setFilter] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: "one" | "all"; target?: Container } | null>(null);
+  const [busyGroup, setBusyGroup] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirm>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const aggregate = hostId === ALL_HOSTS_ID;
 
@@ -192,6 +227,25 @@ export function ContainersPage() {
     }
   }
 
+  async function doUpdateStack(g: Group) {
+    if (g.availableNames.length === 0) return;
+    setBusyGroup(g.key);
+    const label = g.project || t("containers.independent");
+    try {
+      const res = await api.updateStack(g.availableNames, g.hostId);
+      const results = res.results ?? [];
+      const ok = results.filter((r) => r.result === "success").length;
+      const fail = results.filter((r) => r.result === "failed").length;
+      toast.success(t("containers.stackDone", { project: label, count: ok }));
+      if (fail > 0) toast.error(t("containers.stackPartial", { ok, fail }));
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "update failed");
+    } finally {
+      setBusyGroup(null);
+    }
+  }
+
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -201,12 +255,29 @@ export function ContainersPage() {
     }
   }
 
+  function toggleCollapse(key: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  // Whether any container comes from Compose. Drives the adaptive layout: with
+  // no Compose containers we render the flat table exactly as before; otherwise
+  // we group by stack.
+  const hasCompose = useMemo(() => containers.some((c) => !!c.composeProject), [containers]);
+
+  // Flat, filtered, sorted list — used directly in the no-Compose view and as
+  // the ordered source for grouping.
   const visible = useMemo(() => {
     const q = filter.toLowerCase();
     const filtered = containers.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.imageName.toLowerCase().includes(q) ||
+        (c.composeProject ?? "").toLowerCase().includes(q) ||
         (aggregate && c.hostName.toLowerCase().includes(q)),
     );
     const dir = sortDir === "asc" ? 1 : -1;
@@ -240,6 +311,45 @@ export function ContainersPage() {
     });
   }, [containers, filter, sortKey, sortDir, aggregate]);
 
+  // Grouped view: bucket the sorted `visible` list by (hostId, project), then
+  // order the buckets (host asc; within a host, named stacks alpha then the
+  // independent bucket last). Row order within a bucket is inherited from
+  // `visible`, so the active sort still applies inside each stack.
+  const groups = useMemo<Group[]>(() => {
+    const byKey = new Map<string, Group>();
+    for (const c of visible) {
+      const project = c.composeProject ?? "";
+      const key = groupKey(c.hostId, project);
+      let g = byKey.get(key);
+      if (!g) {
+        g = {
+          key,
+          hostId: c.hostId,
+          hostName: c.hostName,
+          project,
+          containers: [],
+          availableCount: 0,
+          availableNames: [],
+          failedCount: 0,
+        };
+        byKey.set(key, g);
+      }
+      g.containers.push(c);
+      if (c.updateAvailable) {
+        g.availableCount++;
+        g.availableNames.push(c.name);
+      }
+      if (c.status === "failed") g.failedCount++;
+    }
+    return [...byKey.values()].sort((a, b) => {
+      const byHost = a.hostName.localeCompare(b.hostName);
+      if (byHost !== 0) return byHost;
+      // Independent (project === "") sorts last within a host.
+      if (!a.project !== !b.project) return a.project ? -1 : 1;
+      return a.project.localeCompare(b.project);
+    });
+  }, [visible]);
+
   const availableCount = containers.filter((c) => c.updateAvailable).length;
   const showHostSelector = hosts.length > 1;
 
@@ -272,7 +382,175 @@ export function ContainersPage() {
     );
   }
 
-  const colSpan = aggregate ? 7 : 6;
+  // Status dot + name cell content, shared by flat and grouped rows.
+  function NameCell({ c }: { c: Container }) {
+    return (
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            "h-2 w-2 rounded-full",
+            c.running ? "bg-emerald-500" : "bg-muted-foreground/40",
+          )}
+          title={c.running ? "running" : "stopped"}
+        />
+        {c.name}
+      </div>
+    );
+  }
+
+  // The six common cells (name, image, digest, status, auto, action) shared by
+  // the flat and grouped table rows. The flat aggregate view prepends a host
+  // cell separately.
+  function rowCells(c: Container) {
+    const status = (c.status as StatusKey) || "unknown";
+    const key = rowKey(c);
+    return (
+      <>
+        <TableCell className="font-medium">
+          <NameCell c={c} />
+        </TableCell>
+        <TableCell className="text-sm">
+          {c.imageName}
+          <span className="text-muted-foreground">:{c.imageTag}</span>
+        </TableCell>
+        <TableCell className="font-mono text-xs text-muted-foreground">
+          {shortDigest(c.currentDigest)}
+        </TableCell>
+        <TableCell>
+          <Badge variant={statusVariant[status]}>{t(`status.${status}`)}</Badge>
+        </TableCell>
+        <TableCell className="text-center">
+          <Switch
+            checked={c.autoUpdate}
+            disabled={c.labelEnabled}
+            onCheckedChange={(v) => onToggleAuto(c, v)}
+            title={c.labelEnabled ? t("containers.labelManaged") : undefined}
+          />
+        </TableCell>
+        <TableCell className="text-right">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busyKey === key || !c.updateAvailable}
+            onClick={() => setConfirm({ kind: "one", target: c })}
+          >
+            {busyKey === key ? <Loader2 className="h-4 w-4 animate-spin" /> : t("containers.update")}
+          </Button>
+        </TableCell>
+      </>
+    );
+  }
+
+  // Mobile card body shared by flat and grouped card lists. `showHost` adds the
+  // host badge (flat aggregate view only — grouped cards carry it in the header).
+  function CardBody({ c, showHost }: { c: Container; showHost: boolean }) {
+    const status = (c.status as StatusKey) || "unknown";
+    const key = rowKey(c);
+    return (
+      <>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={cn(
+                "h-2 w-2 shrink-0 rounded-full",
+                c.running ? "bg-emerald-500" : "bg-muted-foreground/40",
+              )}
+              title={c.running ? "running" : "stopped"}
+            />
+            <span className="truncate font-semibold">{c.name}</span>
+          </div>
+          <Badge variant={statusVariant[status]}>{t(`status.${status}`)}</Badge>
+        </div>
+
+        {showHost && (
+          <div className="mt-2">
+            <Badge variant="muted">{c.hostName}</Badge>
+          </div>
+        )}
+
+        <div className="mt-2 break-all text-sm">
+          {c.imageName}
+          <span className="text-muted-foreground">:{c.imageTag}</span>
+        </div>
+        <div className="mt-1 font-mono text-xs text-muted-foreground">
+          {shortDigest(c.currentDigest)}
+        </div>
+
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Switch
+              checked={c.autoUpdate}
+              disabled={c.labelEnabled}
+              onCheckedChange={(v) => onToggleAuto(c, v)}
+              title={c.labelEnabled ? t("containers.labelManaged") : undefined}
+            />
+            {t("containers.col.auto")}
+          </label>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busyKey === key || !c.updateAvailable}
+            onClick={() => setConfirm({ kind: "one", target: c })}
+          >
+            {busyKey === key ? <Loader2 className="h-4 w-4 animate-spin" /> : t("containers.update")}
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  // Group header content (project icon/name, host badge, service count, updates
+  // indicator, collapse chevron, "update stack" button). Used by both the table
+  // header row and the mobile card header.
+  function GroupHeading({ g, isCollapsed }: { g: Group; isCollapsed: boolean }) {
+    const Chevron = isCollapsed ? ChevronRight : ChevronDown;
+    const Icon = g.project ? Boxes : Package;
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => toggleCollapse(g.key)}
+          className="inline-flex items-center gap-2 text-left font-semibold hover:text-foreground"
+          aria-expanded={!isCollapsed}
+        >
+          <Chevron className="h-4 w-4 text-muted-foreground" />
+          <Icon className="h-4 w-4 text-muted-foreground" />
+          <span>{g.project || t("containers.independent")}</span>
+        </button>
+        {aggregate && <Badge variant="muted">{g.hostName}</Badge>}
+        <span className="text-xs text-muted-foreground">
+          {t("containers.stackCount", { count: g.containers.length })}
+        </span>
+        {g.availableCount > 0 && (
+          <Badge variant="warning" className="gap-1">
+            <ArrowUpCircle className="h-3 w-3" />
+            {g.availableCount}
+          </Badge>
+        )}
+        {g.failedCount > 0 && <Badge variant="destructive">{g.failedCount}</Badge>}
+        <div className="ml-auto">
+          {g.availableCount > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busyGroup === g.key || detecting}
+              onClick={() => setConfirm({ kind: "stack", group: g })}
+            >
+              {busyGroup === g.key ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowUpCircle className="mr-2 h-4 w-4" />
+              )}
+              {t("containers.updateStack")}
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Column count for full-width rows (group headers, empty/loading) in each mode.
+  const flatColSpan = aggregate ? 7 : 6;
 
   return (
     <div className="space-y-6">
@@ -310,15 +588,12 @@ export function ContainersPage() {
           {/* Mobile-only sort control: the card list has no clickable column
               headers, so expose sorting here. Hidden on md+ where the table
               header handles it. */}
-          <Select
-            value={sortKey}
-            onValueChange={(v) => setSortKey(v as SortKey)}
-          >
+          <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
             <SelectTrigger className="h-9 w-36 md:hidden">
               <SelectValue placeholder={t("containers.sortBy", { col: "" })} />
             </SelectTrigger>
             <SelectContent>
-              {aggregate && (
+              {!hasCompose && aggregate && (
                 <SelectItem value="host">{t("containers.col.host")}</SelectItem>
               )}
               <SelectItem value="name">{t("containers.col.name")}</SelectItem>
@@ -330,21 +605,21 @@ export function ContainersPage() {
             {detecting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
             {t("containers.detectNow")}
           </Button>
-          <Button
-            onClick={() => setConfirm({ kind: "all" })}
-            disabled={detecting || availableCount === 0}
-          >
+          <Button onClick={() => setConfirm({ kind: "all" })} disabled={detecting || availableCount === 0}>
             <ArrowUpCircle className="mr-2 h-4 w-4" />
             {t("containers.updateAll")} {availableCount > 0 && `(${availableCount})`}
           </Button>
         </div>
       </div>
 
+      {/* Desktop table */}
       <div className="hidden overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm shadow-black/[0.03] md:block dark:shadow-black/20">
         <Table>
           <TableHeader>
             <TableRow>
-              {aggregate && <SortHeader column="host" label={t("containers.col.host")} />}
+              {!hasCompose && aggregate && (
+                <SortHeader column="host" label={t("containers.col.host")} />
+              )}
               <SortHeader column="name" label={t("containers.col.name")} />
               <SortHeader column="image" label={t("containers.col.image")} />
               <SortHeader column="digest" label={t("containers.col.digest")} />
@@ -356,81 +631,54 @@ export function ContainersPage() {
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={colSpan} className="h-24 text-center text-muted-foreground">
+                <TableCell colSpan={flatColSpan} className="h-24 text-center text-muted-foreground">
                   <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                 </TableCell>
               </TableRow>
             ) : visible.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={colSpan} className="h-24 text-center text-muted-foreground">
+                <TableCell colSpan={flatColSpan} className="h-24 text-center text-muted-foreground">
                   {t("containers.empty")}
                 </TableCell>
               </TableRow>
-            ) : (
-              visible.map((c) => {
-                const status = (c.status as StatusKey) || "unknown";
-                const key = rowKey(c);
+            ) : hasCompose ? (
+              // Grouped view: a header row per stack, then its containers. Host
+              // is carried in the header, so rows have a fixed 6 columns.
+              groups.map((g) => {
+                const isCollapsed = collapsed.has(g.key);
                 return (
-                  <TableRow key={key}>
-                    {aggregate && (
-                      <TableCell className="text-sm text-muted-foreground">
-                        <Badge variant="muted">{c.hostName}</Badge>
+                  <Fragment key={g.key}>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableCell colSpan={6} className="py-2">
+                        <GroupHeading g={g} isCollapsed={isCollapsed} />
                       </TableCell>
-                    )}
-                    <TableCell className="font-medium">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            "h-2 w-2 rounded-full",
-                            c.running ? "bg-emerald-500" : "bg-muted-foreground/40",
-                          )}
-                          title={c.running ? "running" : "stopped"}
-                        />
-                        {c.name}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {c.imageName}
-                      <span className="text-muted-foreground">:{c.imageTag}</span>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      {shortDigest(c.currentDigest)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={statusVariant[status]}>{t(`status.${status}`)}</Badge>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Switch
-                        checked={c.autoUpdate}
-                        disabled={c.labelEnabled}
-                        onCheckedChange={(v) => onToggleAuto(c, v)}
-                        title={c.labelEnabled ? t("containers.labelManaged") : undefined}
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busyKey === key || !c.updateAvailable}
-                        onClick={() => setConfirm({ kind: "one", target: c })}
-                      >
-                        {busyKey === key ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          t("containers.update")
-                        )}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
+                    </TableRow>
+                    {!isCollapsed &&
+                      g.containers.map((c) => <TableRow key={rowKey(c)}>{rowCells(c)}</TableRow>)}
+                  </Fragment>
                 );
               })
+            ) : (
+              // Flat view (no Compose anywhere): identical to the original table,
+              // with the host column shown in the aggregate view.
+              visible.map((c) => (
+                <TableRow key={rowKey(c)}>
+                  {aggregate && (
+                    <TableCell className="text-sm text-muted-foreground">
+                      <Badge variant="muted">{c.hostName}</Badge>
+                    </TableCell>
+                  )}
+                  {rowCells(c)}
+                </TableRow>
+              ))
             )}
           </TableBody>
         </Table>
       </div>
 
       {/* Mobile card list: the wide table is unreadable on a phone, so below md
-          each container renders as a stacked card with the same actions. */}
+          each container renders as a stacked card. In grouped mode a stack
+          heading card precedes each stack's containers. */}
       <div className="space-y-3 md:hidden">
         {loading ? (
           <div className="flex h-24 items-center justify-center rounded-2xl border border-border/70 bg-card text-muted-foreground">
@@ -440,69 +688,35 @@ export function ContainersPage() {
           <div className="flex h-24 items-center justify-center rounded-2xl border border-border/70 bg-card text-center text-muted-foreground">
             {t("containers.empty")}
           </div>
-        ) : (
-          visible.map((c) => {
-            const status = (c.status as StatusKey) || "unknown";
-            const key = rowKey(c);
+        ) : hasCompose ? (
+          groups.map((g) => {
+            const isCollapsed = collapsed.has(g.key);
             return (
-              <div
-                key={key}
-                className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm shadow-black/[0.03] dark:shadow-black/20"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={cn(
-                        "h-2 w-2 shrink-0 rounded-full",
-                        c.running ? "bg-emerald-500" : "bg-muted-foreground/40",
-                      )}
-                      title={c.running ? "running" : "stopped"}
-                    />
-                    <span className="truncate font-semibold">{c.name}</span>
-                  </div>
-                  <Badge variant={statusVariant[status]}>{t(`status.${status}`)}</Badge>
+              <div key={g.key} className="space-y-3">
+                <div className="rounded-2xl border border-border/70 bg-muted/40 p-3">
+                  <GroupHeading g={g} isCollapsed={isCollapsed} />
                 </div>
-
-                {aggregate && (
-                  <div className="mt-2">
-                    <Badge variant="muted">{c.hostName}</Badge>
-                  </div>
-                )}
-
-                <div className="mt-2 break-all text-sm">
-                  {c.imageName}
-                  <span className="text-muted-foreground">:{c.imageTag}</span>
-                </div>
-                <div className="mt-1 font-mono text-xs text-muted-foreground">
-                  {shortDigest(c.currentDigest)}
-                </div>
-
-                <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
-                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Switch
-                      checked={c.autoUpdate}
-                      disabled={c.labelEnabled}
-                      onCheckedChange={(v) => onToggleAuto(c, v)}
-                      title={c.labelEnabled ? t("containers.labelManaged") : undefined}
-                    />
-                    {t("containers.col.auto")}
-                  </label>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busyKey === key || !c.updateAvailable}
-                    onClick={() => setConfirm({ kind: "one", target: c })}
-                  >
-                    {busyKey === key ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      t("containers.update")
-                    )}
-                  </Button>
-                </div>
+                {!isCollapsed &&
+                  g.containers.map((c) => (
+                    <div
+                      key={rowKey(c)}
+                      className="ml-3 rounded-2xl border border-border/70 bg-card p-4 shadow-sm shadow-black/[0.03] dark:shadow-black/20"
+                    >
+                      <CardBody c={c} showHost={false} />
+                    </div>
+                  ))}
               </div>
             );
           })
+        ) : (
+          visible.map((c) => (
+            <div
+              key={rowKey(c)}
+              className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm shadow-black/[0.03] dark:shadow-black/20"
+            >
+              <CardBody c={c} showHost={aggregate} />
+            </div>
+          ))
         )}
       </div>
 
@@ -510,12 +724,21 @@ export function ContainersPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {confirm?.kind === "all" ? t("containers.confirmAllTitle") : t("containers.confirmTitle")}
+              {confirm?.kind === "all"
+                ? t("containers.confirmAllTitle")
+                : confirm?.kind === "stack"
+                  ? t("containers.confirmStackTitle")
+                  : t("containers.confirmTitle")}
             </DialogTitle>
             <DialogDescription>
               {confirm?.kind === "all"
                 ? t("containers.confirmAllBody", { count: availableCount })
-                : t("containers.confirmBody", { name: confirm?.target?.name ?? "" })}
+                : confirm?.kind === "stack"
+                  ? t("containers.confirmStackBody", {
+                      project: confirm.group.project || t("containers.independent"),
+                      count: confirm.group.availableCount,
+                    })
+                  : t("containers.confirmBody", { name: confirm?.target?.name ?? "" })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -527,6 +750,7 @@ export function ContainersPage() {
                 const c = confirm;
                 setConfirm(null);
                 if (c?.kind === "all") doUpdateAll();
+                else if (c?.kind === "stack") doUpdateStack(c.group);
                 else if (c?.target) doUpdate(c.target);
               }}
             >

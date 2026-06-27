@@ -57,6 +57,13 @@ type ContainerView struct {
 	// com.centurylinklabs.watchtower.enable=true (watchtower's opt-in label),
 	// which DockerDog treats as "auto-update on" for migration compatibility.
 	LabelEnabled bool `json:"labelEnabled"`
+	// ComposeProject / ComposeService are read from the standard Docker Compose
+	// labels (com.docker.compose.project / .service). They are empty for
+	// containers not started by Compose (plain `docker run`). The UI uses them to
+	// group containers belonging to the same stack. Carried over the agent
+	// protocol too; an older agent that omits them simply yields empty strings.
+	ComposeProject string `json:"composeProject,omitempty"`
+	ComposeService string `json:"composeService,omitempty"`
 }
 
 // DetectResult is the outcome of checking one container for a newer image

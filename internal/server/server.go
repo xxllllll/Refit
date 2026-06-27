@@ -114,11 +114,13 @@ func (s *Server) Router() http.Handler {
 			// Hosts (P2).
 			p.Get("/hosts", s.handleListHosts)
 			p.With(s.requireRole(store.RoleAdmin)).Post("/hosts", s.handleCreateHost)
+			p.With(s.requireRole(store.RoleAdmin)).Patch("/hosts/{id}", s.handleUpdateHost)
 			p.With(s.requireRole(store.RoleAdmin)).Delete("/hosts/{id}", s.handleDeleteHost)
 
 			// Containers (host-scoped via ?host= query, default local).
 			p.Get("/containers", s.handleListContainers)
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/update-all", s.handleUpdateAll)
+			p.With(s.requireRole(store.RoleOperator)).Post("/containers/update-stack", s.handleUpdateStack)
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/{name}/update", s.handleUpdateContainer)
 			p.With(s.requireRole(store.RoleOperator)).Put("/containers/{name}/auto-update", s.handleSetAutoUpdate)
 
