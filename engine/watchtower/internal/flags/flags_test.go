@@ -98,6 +98,19 @@ func testGetSecretsFromFiles(t *testing.T, flagName string, expected string, arg
 	assert.Equal(t, expected, value)
 }
 
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	old, hadOld := os.LookupEnv(key)
+	require.NoError(t, os.Unsetenv(key))
+	t.Cleanup(func() {
+		if hadOld {
+			_ = os.Setenv(key, old)
+			return
+		}
+		_ = os.Unsetenv(key)
+	})
+}
+
 func TestIsFile(t *testing.T) {
 	assert.False(t, isFile("https://google.com"), "an URL should never be considered a file")
 	assert.True(t, isFile(os.Args[0]), "the currently running binary path should always be considered a file")
@@ -156,6 +169,7 @@ func TestProcessFlagAliasesLogLevelFromEnvironment(t *testing.T) {
 }
 
 func TestLogFormatFlag(t *testing.T) {
+	unsetEnv(t, "NO_COLOR")
 	cmd := new(cobra.Command)
 
 	SetDefaults()
