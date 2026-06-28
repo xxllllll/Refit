@@ -35,9 +35,10 @@ func NewRemoteWorker(baseURL, token string) *remoteWorker {
 
 // compile-time interface checks.
 var (
-	_ Worker        = (*remoteWorker)(nil)
-	_ HealthChecker = (*remoteWorker)(nil)
-	_ Rollbacker    = (*remoteWorker)(nil)
+	_ Worker         = (*remoteWorker)(nil)
+	_ HealthChecker  = (*remoteWorker)(nil)
+	_ Rollbacker     = (*remoteWorker)(nil)
+	_ CredentialSink = (*remoteWorker)(nil)
 )
 
 func (w *remoteWorker) List(ctx context.Context) ([]ContainerView, error) {
@@ -74,6 +75,26 @@ func (w *remoteWorker) Health(ctx context.Context, name string) (Health, error) 
 func (w *remoteWorker) Rollback(ctx context.Context, name, prevImage string) error {
 	return w.call(ctx, http.MethodPost, "/agent/v1/rollback",
 		map[string]any{"name": name, "image": prevImage}, nil)
+}
+
+// SetCredentials forwards the control plane's encrypted-store credentials to
+// the agent process, where its localWorker installs them for detect and pull.
+func (w *remoteWorker) SetCredentials(creds map[string]string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = w.call(ctx, http.MethodPost, "/agent/v1/credentials",
+		map[string]any{"credentials": copyCredentialMap(creds)}, nil)
+}
+
+func copyCredentialMap(creds map[string]string) map[string]string {
+	if len(creds) == 0 {
+		return map[string]string{}
+	}
+	out := make(map[string]string, len(creds))
+	for k, v := range creds {
+		out[k] = v
+	}
+	return out
 }
 
 // Ping verifies the agent is reachable and authenticated. Returns the agent

@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"testing"
 
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/container"
+	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry"
 
 	dockercontainer "github.com/moby/moby/api/types/container"
 )
@@ -15,6 +18,35 @@ func creds(scopes ...string) map[string]string {
 		m[s] = "auth:" + s
 	}
 	return m
+}
+
+func TestLocalWorkerCredentialsFeedWatchtowerPullAuth(t *testing.T) {
+	w := NewLocalWorker().(*localWorker)
+	defer registry.SetAuthProvider(nil)
+
+	raw, err := json.Marshal(map[string]string{"username": "bob", "password": "ghp_token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetCredentials(map[string]string{
+		"ghcr.io/acme": base64.StdEncoding.EncodeToString(raw),
+	})
+
+	got, err := registry.EncodedAuth("ghcr.io/acme/app:latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := base64.URLEncoding.DecodeString(got)
+	if err != nil {
+		t.Fatalf("auth is not Docker URL encoding: %v", err)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(decoded, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["username"] != "bob" || body["password"] != "ghp_token" {
+		t.Fatalf("decoded auth = %#v", body)
+	}
 }
 
 func TestSelectAuth(t *testing.T) {

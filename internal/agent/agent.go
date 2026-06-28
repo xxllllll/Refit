@@ -13,6 +13,7 @@
 //	POST /agent/v1/update   {"name":"..."}  -> UpdateResult
 //	POST /agent/v1/health   {"name":"..."}  -> {"status":"..."}
 //	POST /agent/v1/rollback {"name":"...","image":"..."} -> 200/error
+//	POST /agent/v1/credentials {"credentials":{...}} -> 200/error
 package agent
 
 import (
@@ -54,6 +55,7 @@ func (s *Server) Router() http.Handler {
 		a.Post("/update", s.handleUpdate)
 		a.Post("/health", s.handleHealth)
 		a.Post("/rollback", s.handleRollback)
+		a.Post("/credentials", s.handleCredentials)
 	})
 	return r
 }
@@ -148,6 +150,23 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleCredentials(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credentials map[string]string `json:"credentials"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	sink, ok := s.worker.(engine.CredentialSink)
+	if !ok {
+		http.Error(w, "credentials not supported", http.StatusNotImplemented)
+		return
+	}
+	sink.SetCredentials(req.Credentials)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

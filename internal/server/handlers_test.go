@@ -120,3 +120,31 @@ func TestHandleDetectUsesExplicitQueryHostID(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleDetectAutoAppliesEnabledContainer(t *testing.T) {
+	w := &fakeWorker{
+		views: []engine.ContainerView{{Name: "auto-on", ImageName: "nginx", ImageTag: "latest"}},
+		detect: map[string]engine.DetectResult{
+			"auto-on": {Name: "auto-on", UpdateAvailable: true},
+		},
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if err := st.SetAutoUpdate(store.LocalHostID, "auto-on", true); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{orch: NewOrchestrator(fakeRegistry{w: w}, st, newSSEHub(), nil)}
+
+	r := httptest.NewRequest(http.MethodPost, "/api/detect?hostId=1", nil)
+	res := httptest.NewRecorder()
+	s.handleDetect(res, r)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", res.Code, res.Body.String())
+	}
+	if len(w.updated) != 1 || w.updated[0] != "auto-on" {
+		t.Fatalf("Detect Now did not auto-update enabled stale container: %v", w.updated)
+	}
+}

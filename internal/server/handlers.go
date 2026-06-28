@@ -232,16 +232,18 @@ func (s *Server) handleSetAutoUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDetect(w http.ResponseWriter, r *http.Request) {
-	// Manual detect follows the current containers-page host scope when hostId is
-	// explicit. Missing hostId preserves the API's all-hosts behavior.
+	// Detect Now follows the current containers-page host scope and also applies
+	// eligible auto-updates immediately. With auto-update off it remains a pure
+	// scan; with auto-update on and policy gates open, a stale container is
+	// updated in the same pass.
 	var (
 		summary DetectSummary
 		err     error
 	)
 	if v := r.URL.Query().Get("hostId"); v != "" && v != "0" {
-		summary, err = s.orch.DetectHost(r.Context(), hostIDParam(r), false)
+		summary, err = s.orch.DetectHost(r.Context(), hostIDParam(r), true)
 	} else {
-		summary, err = s.orch.DetectAll(r.Context(), false)
+		summary, err = s.orch.DetectAll(r.Context(), true)
 	}
 	if err != nil {
 		if errors.Is(err, ErrBusy) {
@@ -446,6 +448,7 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reg.Set(h.ID, rw)
+	s.applyCredentials()
 	s.hub.emit(EvtContainersDirty, nil)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": h.ID, "name": h.Name, "address": h.Address, "agentVersion": version,
@@ -513,6 +516,7 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.reg.Set(uint(id), rw)
+			s.applyCredentials()
 			s.hub.emit(EvtContainersDirty, nil)
 			writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": req.Name, "address": newAddr})
 			return

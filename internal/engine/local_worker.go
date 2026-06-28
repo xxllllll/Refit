@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/xxllllll/dockerdog/engine/watchtower/engineapi"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/container"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/filters"
+	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/digest"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/helpers"
 	wt "github.com/xxllllll/dockerdog/engine/watchtower/pkg/types"
@@ -40,7 +42,9 @@ func NewLocalWorker() Worker {
 		IncludeStopped:    true,
 		IncludeRestarting: true,
 	})
-	return &localWorker{client: client}
+	w := &localWorker{client: client}
+	registry.SetAuthProvider(w.pullAuthFor)
+	return w
 }
 
 // List returns every container on the host with the metadata the UI needs.
@@ -86,7 +90,16 @@ func (w *localWorker) detectOne(c wt.Container) DetectResult {
 	// auth comes from the credential store (P4) keyed by registry host; empty
 	// means anonymous (covers public registries). A failure here surfaces as
 	// "detection failed", never as "up to date" (design §9).
-	matched, err := digest.CompareDigest(c, w.authFor(c.ImageName()))
+	auth := w.authFor(c.ImageName())
+	if auth == "" {
+		// Fall back to the host's native Docker credentials. This covers both
+		// server-local and agent-local installs where `docker login` already
+		// works on that host, even when no DockerDog UI credential was saved.
+		if nativeAuth, err := registry.EncodedAuth(c.ImageName()); err == nil {
+			auth = nativeAuth
+		}
+	}
+	matched, err := digest.CompareDigest(c, auth)
 	if err != nil {
 		res.Error = err.Error()
 		return res
@@ -113,6 +126,21 @@ func (w *localWorker) authFor(imageName string) string {
 	w.credMu.RLock()
 	defer w.credMu.RUnlock()
 	return selectAuth(w.creds, imageName)
+}
+
+// pullAuthFor returns the best DockerDog-managed credential in Docker API
+// RegistryAuth encoding. It is registered with watchtower's registry package so
+// both digest checks and image pulls can use credentials saved through the UI.
+func (w *localWorker) pullAuthFor(imageName string) (string, bool) {
+	auth := w.authFor(imageName)
+	if auth == "" {
+		return "", false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(auth)
+	if err != nil {
+		return auth, true
+	}
+	return base64.URLEncoding.EncodeToString(decoded), true
 }
 
 // selectAuth picks the best-matching credential for imageName from creds, keyed
@@ -174,8 +202,20 @@ func normalizeImageRef(imageName string) (domain, fullRef string, err error) {
 // base64(JSON{username,password}). Called by the server when credentials change.
 func (w *localWorker) SetCredentials(creds map[string]string) {
 	w.credMu.Lock()
-	w.creds = creds
+	w.creds = copyCredentials(creds)
 	w.credMu.Unlock()
+	registry.SetAuthProvider(w.pullAuthFor)
+}
+
+func copyCredentials(creds map[string]string) map[string]string {
+	if len(creds) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(creds))
+	for k, v := range creds {
+		out[k] = v
+	}
+	return out
 }
 
 // Update pulls the latest image for one container and recreates it, reusing

@@ -5,19 +5,51 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 
-	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/helpers"
 	cliconfig "github.com/docker/cli/cli/config"
 	"github.com/docker/cli/cli/config/configfile"
 	"github.com/docker/cli/cli/config/credentials"
 	"github.com/docker/cli/cli/config/types"
 	log "github.com/sirupsen/logrus"
+	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/helpers"
 )
+
+// AuthProvider lets DockerDog's control plane inject credentials stored in its
+// encrypted DB before watchtower falls back to REPO_USER/REPO_PASS or
+// DOCKER_CONFIG. It returns ok=false when no injected credential applies to ref.
+type AuthProvider func(ref string) (auth string, ok bool)
+
+var (
+	authProviderMu sync.RWMutex
+	authProvider   AuthProvider
+)
+
+// SetAuthProvider installs a process-wide DockerDog credential provider. Passing
+// nil disables injection and restores watchtower's built-in lookup behavior.
+func SetAuthProvider(provider AuthProvider) {
+	authProviderMu.Lock()
+	authProvider = provider
+	authProviderMu.Unlock()
+}
+
+func injectedAuth(ref string) (string, bool) {
+	authProviderMu.RLock()
+	provider := authProvider
+	authProviderMu.RUnlock()
+	if provider == nil {
+		return "", false
+	}
+	return provider(ref)
+}
 
 // EncodedAuth returns an encoded auth config for the given registry
 // loaded from environment variables or docker config
 // as available in that order
 func EncodedAuth(ref string) (string, error) {
+	if auth, ok := injectedAuth(ref); ok {
+		return auth, nil
+	}
 	auth, err := EncodedEnvAuth()
 	if err != nil {
 		auth, err = EncodedConfigAuth(ref)
@@ -36,7 +68,7 @@ func EncodedEnvAuth() (string, error) {
 			Username: username,
 			Password: password,
 		}
-    
+
 		log.Debugf("Loaded auth credentials for registry user %s from environment", auth.Username)
 		// CREDENTIAL: Uncomment to log REPO_PASS environment variable
 		// log.Tracef("Using auth password %s", auth.Password)
@@ -59,7 +91,7 @@ func EncodedConfigAuth(imageRef string) (string, error) {
 
 	configDir := os.Getenv("DOCKER_CONFIG")
 	if configDir == "" {
-		configDir = "/"
+		configDir = cliconfig.Dir()
 	}
 	configFile, err := cliconfig.Load(configDir)
 	if err != nil {

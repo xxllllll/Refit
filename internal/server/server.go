@@ -31,7 +31,7 @@ type Server struct {
 	hub      *sseHub
 	orch     *Orchestrator
 	sched    *scheduler.Scheduler
-	staticFS fs.FS         // embedded SPA (web/dist), may be nil in dev
+	staticFS fs.FS        // embedded SPA (web/dist), may be nil in dev
 	secrets  *secrets.Box // credential encryption (P4)
 
 	mu       sync.Mutex
@@ -42,9 +42,9 @@ type Server struct {
 type Config struct {
 	Store    *store.Store
 	Auth     *auth.Service
-	Local    engine.Worker   // the local Docker worker (host id 1)
-	StaticFS fs.FS           // embedded SPA filesystem rooted at the dist dir; nil disables SPA
-	Secrets  *secrets.Box // credential encryption (P4)
+	Local    engine.Worker // the local Docker worker (host id 1)
+	StaticFS fs.FS         // embedded SPA filesystem rooted at the dist dir; nil disables SPA
+	Secrets  *secrets.Box  // credential encryption (P4)
 }
 
 // New builds the Server, loads settings, and wires the orchestrator + scheduler.
@@ -69,6 +69,7 @@ func New(cfg Config) *Server {
 	})
 	s.applySchedule()
 	s.connectAgents() // register remote agent workers from the hosts table
+	s.applyCredentials()
 	return s
 }
 

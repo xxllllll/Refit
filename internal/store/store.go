@@ -9,6 +9,7 @@ import (
 
 	"github.com/glebarez/sqlite" // pure-Go SQLite driver: no cgo, simpler container build
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -301,7 +302,10 @@ func (s *Store) GetAutoUpdate(hostID uint, name string) (bool, error) {
 // SetAutoUpdate upserts the per-container auto-update toggle.
 func (s *Store) SetAutoUpdate(hostID uint, name string, auto bool) error {
 	p := ContainerPref{HostID: hostID, Name: name, AutoUpdate: auto, UpdatedAt: time.Now()}
-	return s.db.Save(&p).Error
+	return s.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "host_id"}, {Name: "name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"auto_update", "updated_at"}),
+	}).Create(&p).Error
 }
 
 // AutoUpdatePrefsForHost returns name->auto for a host's stored prefs.

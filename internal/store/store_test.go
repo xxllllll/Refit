@@ -244,6 +244,30 @@ func TestContainerPrefsHostScoped(t *testing.T) {
 	}
 }
 
+func TestAutoUpdateUpsertWorksForAgentHost(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetAutoUpdate(7, "private-app", true); err != nil {
+		t.Fatalf("SetAutoUpdate true: %v", err)
+	}
+	auto, err := s.GetAutoUpdate(7, "private-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !auto {
+		t.Fatal("agent auto-update pref was not saved")
+	}
+	if err := s.SetAutoUpdate(7, "private-app", false); err != nil {
+		t.Fatalf("SetAutoUpdate false: %v", err)
+	}
+	auto, err = s.GetAutoUpdate(7, "private-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auto {
+		t.Fatal("agent auto-update pref was not updated to false")
+	}
+}
+
 func TestContainerCacheHostScoped(t *testing.T) {
 	s := newTestStore(t)
 

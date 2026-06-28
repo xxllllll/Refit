@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/xxllllll/dockerdog/engine/watchtower/internal/meta"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/auth"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/manifest"
 	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/types"
-	"github.com/sirupsen/logrus"
 )
 
 // ContentDigestHeader is the key for the key-value pair containing the digest header
@@ -62,7 +62,10 @@ func CompareDigest(container types.Container, registryAuth string) (bool, error)
 
 // TransformAuth from a base64 encoded json object to base64 encoded string
 func TransformAuth(registryAuth string) string {
-	b, _ := base64.StdEncoding.DecodeString(registryAuth)
+	b, err := base64.StdEncoding.DecodeString(registryAuth)
+	if err != nil {
+		b, _ = base64.URLEncoding.DecodeString(registryAuth)
+	}
 	credentials := &types.RegistryCredentials{}
 	_ = json.Unmarshal(b, credentials)
 

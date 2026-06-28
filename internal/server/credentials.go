@@ -14,6 +14,9 @@ import (
 // applyCredentials loads stored registry credentials, decrypts them, and
 // installs the registry-auth map on every credential-aware worker.
 func (s *Server) applyCredentials() {
+	if s.secrets == nil {
+		return
+	}
 	creds, err := s.store.ListCredentials()
 	if err != nil {
 		return
