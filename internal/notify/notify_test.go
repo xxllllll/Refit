@@ -3,6 +3,7 @@ package notify
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // renderUpdated is a small helper: build the default "updated" message.
@@ -118,5 +119,13 @@ func TestLangDefaultsToEN(t *testing.T) {
 	n := New(nil, "h", Options{Lang: "fr"}, nil)
 	if n.opts.Lang != "en" {
 		t.Errorf("unknown lang should default to en, got %q", n.opts.Lang)
+	}
+}
+
+func TestNotificationTimeUsesShanghaiTimezone(t *testing.T) {
+	got := notificationTime(time.Date(2026, 6, 28, 13, 55, 32, 0, time.UTC))
+	want := "2026-06-28 21:55:32"
+	if got != want {
+		t.Fatalf("notification time should use Asia/Shanghai, got %q want %q", got, want)
 	}
 }

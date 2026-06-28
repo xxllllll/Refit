@@ -49,11 +49,14 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # ---- Stage 3: minimal runtime ----
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata && \
+    cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
+    echo "Asia/Shanghai" > /etc/timezone && \
     addgroup -S dockerdog && adduser -S -G dockerdog dockerdog
 COPY --from=build /out/dockerdog /usr/local/bin/dockerdog
 # /data holds the SQLite DB; declare it a volume so state survives restarts.
 VOLUME /data
-ENV DOCKERDOG_ADDR=":8080" \
+ENV TZ="Asia/Shanghai" \
+    DOCKERDOG_ADDR=":8080" \
     DOCKERDOG_DB="/data/dockerdog.db"
 EXPOSE 8080
 # NOTE: the process needs access to the Docker socket (mounted at runtime). The

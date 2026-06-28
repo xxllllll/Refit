@@ -31,6 +31,10 @@ const (
 	EventTest      = "test"
 )
 
+const notificationTimeLayout = "2006-01-02 15:04:05"
+
+var notificationLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
+
 // UpdatedItem describes one successfully updated container for a notification.
 type UpdatedItem struct {
 	Host       string // host name (multi-host); empty for single-host
@@ -235,11 +239,36 @@ func templateFuncs() template.FuncMap {
 		"upper": strings.ToUpper,
 		// Emoji-or-fallback glyph helpers, usable from custom templates. Each
 		// takes the bool .Emoji so the same template works with emoji on/off.
-		"tick":   func(e bool) string { if e { return "✅" }; return "[OK]" },
-		"bell":   func(e bool) string { if e { return "🔔" }; return "[!]" },
-		"gate":   func(e bool) string { if e { return "⏳" }; return "[?]" },
-		"warn":   func(e bool) string { if e { return "⚠️" }; return "[!]" },
-		"bullet": func(e bool) string { if e { return "•" }; return "-" },
+		"tick": func(e bool) string {
+			if e {
+				return "✅"
+			}
+			return "[OK]"
+		},
+		"bell": func(e bool) string {
+			if e {
+				return "🔔"
+			}
+			return "[!]"
+		},
+		"gate": func(e bool) string {
+			if e {
+				return "⏳"
+			}
+			return "[?]"
+		},
+		"warn": func(e bool) string {
+			if e {
+				return "⚠️"
+			}
+			return "[!]"
+		},
+		"bullet": func(e bool) string {
+			if e {
+				return "•"
+			}
+			return "-"
+		},
 	}
 }
 
@@ -446,7 +475,11 @@ func (n *Notifier) send(message string) error {
 	return firstErr
 }
 
-func now() string { return time.Now().Format("2006-01-02 15:04:05") }
+func now() string { return notificationTime(time.Now()) }
+
+func notificationTime(t time.Time) string {
+	return t.In(notificationLocation).Format(notificationTimeLayout)
+}
 
 // shortDigest trims a sha256:... digest to a readable prefix.
 func shortDigest(d string) string {
