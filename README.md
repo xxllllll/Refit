@@ -84,6 +84,7 @@ services:
     environment:
       DOCKERDOG_MODE: agent
       DOCKERDOG_AGENT_TOKEN: "一段共享密钥 token"
+      DOCKERDOG_AGENT_CONTAINER_NAME: "dockerdog-agent"
       DOCKERDOG_ADDR: ":8091"
       # 可选：需要读取本机 Docker 登录凭据检测/更新私有镜像时启用
       # DOCKER_CONFIG: "/"
@@ -168,6 +169,7 @@ docker exec dockerdog-agent sh -lc 'ls -l /config.json'
 |---|---|---|
 | `DOCKERDOG_MODE` | 是 | 设为 `agent` 即以远程 worker 模式运行。 |
 | `DOCKERDOG_AGENT_TOKEN` | 是 | 共享 bearer token,控制平面须出示相同值;不设置则拒绝启动。 |
+| `DOCKERDOG_AGENT_CONTAINER_NAME` | 否 | 启用控制平面触发的 agent 自更新。设为运行 agent 的 Docker 容器名，例如 `dockerdog-agent`。 |
 | `DOCKERDOG_ADDR` | 否 | 监听地址,默认 `:8080`;与控制平面同机时请用不同端口(如 `:8091`)。 |
 | `DOCKER_CONFIG` | 否 | Docker config 目录。需要通过 agent 主机本机 Docker 登录凭据检测/更新私有镜像时，可设为 `/`，并将配置文件挂载到 `/config.json`。使用 UI Credentials 页面保存凭据时通常不需要设置。 |
 

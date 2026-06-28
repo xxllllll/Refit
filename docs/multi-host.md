@@ -14,11 +14,11 @@ control plane reaches out to it, authenticated with a shared bearer token.
 ```
 ┌─────────────────┐         HTTPS / HTTP + bearer token        ┌──────────────┐
 │  control plane  │ ─────────────────────────────────────────▶ │  agent (8091) │
-│  (server mode)  │   GET  /agent/v1/list                       │  Docker sock  │
-│                 │   POST /agent/v1/detect                     └──────────────┘
-│  local engine ◀─┤   POST /agent/v1/update
-│  (host id 1)    │   POST /agent/v1/health
-└─────────────────┘   POST /agent/v1/rollback
+│  (server mode)  │   GET  /agent/control/v1/hello              │  Docker sock  │
+│                 │   POST /agent/control/v1/self-update        └──────────────┘
+│  local engine ◀─┤   GET  /agent/v1/list
+│  (host id 1)    │   POST /agent/v1/detect
+└─────────────────┘   POST /agent/v1/update
 ```
 
 This means:
@@ -37,6 +37,7 @@ The agent is the *same binary* as the server. Switch modes with
 ```bash
 DOCKERDOG_MODE=agent \
   DOCKERDOG_AGENT_TOKEN="a-long-random-shared-secret" \
+  DOCKERDOG_AGENT_CONTAINER_NAME="dockerdog-agent" \
   DOCKERDOG_ADDR=":8091" \
   DOCKER_HOST="unix:///var/run/docker.sock" \
   dockerdog
@@ -46,6 +47,7 @@ DOCKERDOG_MODE=agent \
 |---|---|---|
 | `DOCKERDOG_MODE` | yes | Must be `agent`. |
 | `DOCKERDOG_AGENT_TOKEN` | yes | Shared bearer token. The control plane must present the same value. The agent refuses to start without it. |
+| `DOCKERDOG_AGENT_CONTAINER_NAME` | no | Enables control-plane initiated self-update for this agent container. Set it to the Docker container name running the agent, for example `dockerdog-agent`. |
 | `DOCKERDOG_ADDR` | no | Listen address, default `:8080`. Use a distinct port if co-located with a server. |
 
 The agent has **no database, no auth users, no UI** — it is purely the engine
@@ -61,6 +63,7 @@ services:
     environment:
       DOCKERDOG_MODE: agent
       DOCKERDOG_AGENT_TOKEN: "a-long-random-shared-secret"
+      DOCKERDOG_AGENT_CONTAINER_NAME: "dockerdog-agent"
       DOCKERDOG_ADDR: ":8091"
     ports:
       - "8091:8091"                    # reachable from the control plane
@@ -78,10 +81,40 @@ In the UI, go to **Hosts → Add host** (admin only). Provide:
   e.g. `http://10.0.0.5:8091`.
 - **Shared token** — the agent's `DOCKERDOG_AGENT_TOKEN`.
 
-On submit the control plane **probes the agent immediately** (`/agent/v1/ping`).
+On submit the control plane **probes the agent immediately**
+(`/agent/control/v1/hello`).
 If the address is wrong or the token mismatches, registration fails fast with
 `cannot reach agent` and nothing is stored. On success the host appears in the
 list and its containers become visible.
+
+The older `/agent/v1/ping` endpoint remains available for legacy worker
+introspection, but compatibility decisions are based on the control protocol and
+worker protocol reported by `hello`.
+
+## Agent version compatibility and self-update
+
+DockerDog separates two protocol layers:
+
+- **Control API** (`/agent/control/v1/*`) is the stable management channel used
+  to identify agent compatibility and trigger agent self-update.
+- **Worker API** (`/agent/v1/*`) is the normal container management channel used
+  for list, detect, update, health, rollback, and credentials.
+
+When the control plane can reach an agent but its worker protocol is no longer
+compatible, the host is shown as **Upgrade required** instead of generic
+offline. Ordinary detection and container updates are disabled for that host
+until the agent is upgraded, but the control API can still trigger an agent
+self-update when `DOCKERDOG_AGENT_CONTAINER_NAME` is configured.
+
+Self-update updates the agent container through the agent's local worker using
+the container's configured image reference. Use a movable tag such as
+`dockerdog:latest` or your own release tag strategy if you want the control
+plane to upgrade agents without SSH.
+
+Agents that were deployed before the control API existed cannot be upgraded
+through this management path, because they do not expose the stable control
+endpoints. Upgrade those agents once manually; after that, future control-plane
+upgrades can detect and update them through `/agent/control/v1/*`.
 
 ## Using hosts
 

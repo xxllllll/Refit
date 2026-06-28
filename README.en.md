@@ -93,6 +93,7 @@ services:
     environment:
       DOCKERDOG_MODE: agent
       DOCKERDOG_AGENT_TOKEN: "a-shared-secret-token"
+      DOCKERDOG_AGENT_CONTAINER_NAME: "dockerdog-agent"
       DOCKERDOG_ADDR: ":8091"
       # Optional: enable this when DockerDog must read host Docker login
       # credentials to detect/update private images.
@@ -181,6 +182,7 @@ A config containing only `credsStore` or `credHelpers` is usually not enough, be
 |---|---|---|
 | `DOCKERDOG_MODE` | yes | Set to `agent` to run as a remote worker. |
 | `DOCKERDOG_AGENT_TOKEN` | yes | Shared bearer token the control plane must present. The agent refuses to start without it. |
+| `DOCKERDOG_AGENT_CONTAINER_NAME` | no | Enables control-plane initiated agent self-update. Set it to the Docker container name running the agent, for example `dockerdog-agent`. |
 | `DOCKERDOG_ADDR` | no | Listen address, default `:8080`. Use a distinct port (e.g. `:8091`) if co-located with a server. |
 | `DOCKER_CONFIG` | no | Docker config directory. Set it to `/` and mount the config file at `/config.json` when using the agent host Docker login credentials for private image detection/updates. Usually not needed when credentials are saved in the UI Credentials page. |
 

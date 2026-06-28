@@ -481,18 +481,28 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	connected := s.reg.connectedSet()
 	out := make([]map[string]any, 0, len(hosts))
 	for _, h := range hosts {
+		compat := s.agentCompatibilityFor(r.Context(), h)
+		version := h.AgentVersion
+		if compat.AgentVersion != "" {
+			version = compat.AgentVersion
+		}
 		out = append(out, map[string]any{
-			"id":           h.ID,
-			"name":         h.Name,
-			"kind":         h.Kind,
-			"status":       h.Status,
-			"address":      h.Address,
-			"agentVersion": h.AgentVersion,
-			"lastSeenAt":   h.LastSeenAt,
-			"connected":    connected[h.ID],
+			"id":              h.ID,
+			"name":            h.Name,
+			"kind":            h.Kind,
+			"status":          h.Status,
+			"address":         h.Address,
+			"agentVersion":    version,
+			"lastSeenAt":      h.LastSeenAt,
+			"connected":       compat.Connected,
+			"compatibility":   compat.State,
+			"controlProtocol": compat.ControlProtocol,
+			"workerProtocol":  compat.WorkerProtocol,
+			"capabilities":    compat.Capabilities,
+			"selfUpdate":      compat.SelfUpdate,
+			"probeError":      compat.Message,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
@@ -516,8 +526,9 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	addr := strings.TrimRight(strings.TrimSpace(req.Address), "/")
 	rw := engine.NewRemoteWorker(addr, req.Token)
 
-	// Probe the agent so we fail fast on bad address/token.
-	version, err := rw.Ping(r.Context())
+	// Probe the stable control API so version skew is diagnosed before ordinary
+	// worker APIs are used.
+	hello, err := rw.ControlHello(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "cannot reach agent: "+err.Error())
 		return
@@ -528,7 +539,7 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 		Kind:         store.HostKindAgent,
 		Address:      addr,
 		Token:        req.Token,
-		AgentVersion: version,
+		AgentVersion: hello.AgentVersion,
 		Status:       store.HostStatusOnline,
 		LastSeenAt:   time.Now(),
 	}
@@ -536,15 +547,17 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.reg.Set(h.ID, rw)
+	if hello.WorkerProtocol == engine.AgentWorkerProtocol {
+		s.reg.Set(h.ID, rw)
+	}
 	s.applyCredentials()
 	s.hub.emit(EvtContainersDirty, nil)
 	s.audit(r, "host.create", "host", strconv.FormatUint(uint64(h.ID), 10),
 		"Created host "+h.Name, map[string]any{
-			"name": h.Name, "kind": h.Kind, "address": h.Address, "agentVersion": version,
+			"name": h.Name, "kind": h.Kind, "address": h.Address, "agentVersion": hello.AgentVersion,
 		})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": h.ID, "name": h.Name, "address": h.Address, "agentVersion": version,
+		"id": h.ID, "name": h.Name, "address": h.Address, "agentVersion": hello.AgentVersion,
 	})
 }
 
@@ -600,7 +613,8 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 		}
 		if newAddr != h.Address || newToken != h.Token {
 			rw := engine.NewRemoteWorker(newAddr, newToken)
-			if _, perr := rw.Ping(r.Context()); perr != nil {
+			hello, perr := rw.ControlHello(r.Context())
+			if perr != nil {
 				writeErr(w, http.StatusBadGateway, "cannot reach agent: "+perr.Error())
 				return
 			}
@@ -608,7 +622,12 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			s.reg.Set(uint(id), rw)
+			_ = s.store.UpdateHostStatus(uint(id), store.HostStatusOnline, hello.AgentVersion, newAddr, time.Now())
+			if hello.WorkerProtocol == engine.AgentWorkerProtocol {
+				s.reg.Set(uint(id), rw)
+			} else {
+				s.reg.Remove(uint(id))
+			}
 			s.applyCredentials()
 			s.hub.emit(EvtContainersDirty, nil)
 			s.audit(r, "host.update", "host", strconv.FormatUint(id, 10),
@@ -627,6 +646,36 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, "host.update", "host", strconv.FormatUint(id, 10),
 		"Updated host "+req.Name, map[string]any{"name": req.Name})
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": req.Name})
+}
+
+func (s *Server) handleAgentSelfUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || uint(id) == store.LocalHostID {
+		writeErr(w, http.StatusBadRequest, "invalid agent host id")
+		return
+	}
+	h, err := s.store.GetHost(uint(id))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h == nil || h.Kind != store.HostKindAgent {
+		writeErr(w, http.StatusNotFound, "agent host not found")
+		return
+	}
+	var req engine.AgentSelfUpdateRequest
+	if err := decodeJSON(r, &req); err != nil && err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	res, err := engine.NewRemoteWorker(h.Address, h.Token).SelfUpdate(r.Context(), req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "cannot update agent: "+err.Error())
+		return
+	}
+	s.reg.Remove(uint(id))
+	s.hub.emit(EvtHostsDirty, nil)
+	writeJSON(w, http.StatusAccepted, res)
 }
 
 func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {

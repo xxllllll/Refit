@@ -11,6 +11,58 @@ import (
 	"time"
 )
 
+const (
+	AgentControlProtocol = 1
+	AgentWorkerProtocol  = 1
+)
+
+type AgentSelfUpdateInfo struct {
+	Supported     bool   `json:"supported"`
+	ContainerName string `json:"containerName,omitempty"`
+	Image         string `json:"image,omitempty"`
+}
+
+type AgentHello struct {
+	AgentVersion    string              `json:"agentVersion"`
+	ControlProtocol int                 `json:"controlProtocol"`
+	WorkerProtocol  int                 `json:"workerProtocol"`
+	Capabilities    []string            `json:"capabilities"`
+	SelfUpdate      AgentSelfUpdateInfo `json:"selfUpdate"`
+}
+
+type AgentSelfUpdateRequest struct {
+	TargetImage   string `json:"targetImage,omitempty"`
+	ContainerName string `json:"containerName,omitempty"`
+}
+
+type AgentUpdateStatus struct {
+	OperationID   string `json:"operationId,omitempty"`
+	State         string `json:"state"`
+	FromVersion   string `json:"fromVersion,omitempty"`
+	TargetVersion string `json:"targetVersion,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+type AgentSelfUpdateResponse struct {
+	Accepted    bool   `json:"accepted"`
+	OperationID string `json:"operationId,omitempty"`
+	State       string `json:"state"`
+	Message     string `json:"message,omitempty"`
+}
+
+type AgentHTTPError struct {
+	BaseURL    string
+	StatusCode int
+	Message    string
+}
+
+func (e *AgentHTTPError) Error() string {
+	if e.StatusCode == http.StatusUnauthorized {
+		return fmt.Sprintf("agent %s: unauthorized (bad token)", e.BaseURL)
+	}
+	return fmt.Sprintf("agent %s: status %d: %s", e.BaseURL, e.StatusCode, e.Message)
+}
+
 // remoteWorker is a Worker that proxies to a DockerDog agent over HTTP (the P2
 // "push" model: the control plane calls the agent's /agent/v1 API). It satisfies
 // the same Worker interface as localWorker, plus HealthChecker and Rollbacker,
@@ -113,6 +165,24 @@ func (w *remoteWorker) Ping(ctx context.Context) (string, error) {
 	return out.Version, err
 }
 
+func (w *remoteWorker) ControlHello(ctx context.Context) (AgentHello, error) {
+	var out AgentHello
+	err := w.callWithTimeout(ctx, remoteShortActionTimeout, http.MethodGet, "/agent/control/v1/hello", nil, &out)
+	return out, err
+}
+
+func (w *remoteWorker) SelfUpdate(ctx context.Context, req AgentSelfUpdateRequest) (AgentSelfUpdateResponse, error) {
+	var out AgentSelfUpdateResponse
+	err := w.callWithTimeout(ctx, remoteShortActionTimeout, http.MethodPost, "/agent/control/v1/self-update", req, &out)
+	return out, err
+}
+
+func (w *remoteWorker) UpdateStatus(ctx context.Context) (AgentUpdateStatus, error) {
+	var out AgentUpdateStatus
+	err := w.callWithTimeout(ctx, remoteShortActionTimeout, http.MethodGet, "/agent/control/v1/update-status", nil, &out)
+	return out, err
+}
+
 func (w *remoteWorker) callWithTimeout(
 	ctx context.Context,
 	timeout time.Duration,
@@ -151,11 +221,15 @@ func (w *remoteWorker) call(ctx context.Context, method, path string, body, out 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("agent %s: unauthorized (bad token)", w.baseURL)
+		return &AgentHTTPError{BaseURL: w.baseURL, StatusCode: resp.StatusCode}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("agent %s: status %d: %s", w.baseURL, resp.StatusCode, strings.TrimSpace(string(msg)))
+		return &AgentHTTPError{
+			BaseURL:    w.baseURL,
+			StatusCode: resp.StatusCode,
+			Message:    strings.TrimSpace(string(msg)),
+		}
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)

@@ -20,6 +20,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -33,14 +34,23 @@ const Version = "1"
 
 // Server is the agent-mode HTTP server.
 type Server struct {
-	worker engine.Worker
-	token  string
+	worker  engine.Worker
+	token   string
+	updater SelfUpdater
 }
 
 // New builds an agent Server over the given worker, authenticating requests
 // with the shared bearer token.
 func New(worker engine.Worker, token string) *Server {
-	return &Server{worker: worker, token: token}
+	return &Server{
+		worker:  worker,
+		token:   token,
+		updater: newWorkerSelfUpdater(worker, os.Getenv("DOCKERDOG_AGENT_CONTAINER_NAME")),
+	}
+}
+
+func NewWithUpdater(worker engine.Worker, token string, updater SelfUpdater) *Server {
+	return &Server{worker: worker, token: token, updater: updater}
 }
 
 // Router builds the agent's chi router.
@@ -56,6 +66,12 @@ func (s *Server) Router() http.Handler {
 		a.Post("/health", s.handleHealth)
 		a.Post("/rollback", s.handleRollback)
 		a.Post("/credentials", s.handleCredentials)
+	})
+	r.Route("/agent/control/v1", func(a chi.Router) {
+		a.Use(s.authMiddleware)
+		a.Get("/hello", s.handleControlHello)
+		a.Post("/self-update", s.handleSelfUpdate)
+		a.Get("/update-status", s.handleUpdateStatus)
 	})
 	return r
 }
@@ -75,6 +91,55 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"version": Version})
+}
+
+func (s *Server) handleControlHello(w http.ResponseWriter, r *http.Request) {
+	info := engine.AgentSelfUpdateInfo{}
+	if s.updater != nil {
+		info = s.updater.Info()
+	}
+	writeJSON(w, http.StatusOK, engine.AgentHello{
+		AgentVersion:    Version,
+		ControlProtocol: engine.AgentControlProtocol,
+		WorkerProtocol:  engine.AgentWorkerProtocol,
+		Capabilities: []string{
+			"control.hello",
+			"control.self_update",
+			"worker.list",
+			"worker.detect",
+			"worker.update",
+			"worker.health",
+			"worker.rollback",
+			"worker.credentials",
+		},
+		SelfUpdate: info,
+	})
+}
+
+func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.updater == nil || !s.updater.Info().Supported {
+		http.Error(w, "agent self-update is not configured", http.StatusNotImplemented)
+		return
+	}
+	var req engine.AgentSelfUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	res, err := s.updater.Start(r.Context(), req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	if s.updater == nil {
+		writeJSON(w, http.StatusOK, engine.AgentUpdateStatus{State: "idle"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.updater.Status())
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {

@@ -246,6 +246,16 @@ export interface Host {
   agentVersion: string;
   lastSeenAt: string;
   connected: boolean;
+  compatibility?: "local" | "online_compatible" | "online_upgrade_required" | "auth_failed" | "offline" | "protocol_unsupported";
+  controlProtocol?: number;
+  workerProtocol?: number;
+  capabilities?: string[];
+  selfUpdate?: {
+    supported: boolean;
+    containerName?: string;
+    image?: string;
+  };
+  probeError?: string;
 }
 
 // ---- Approvals ----
@@ -371,6 +381,12 @@ export const api = {
       address: address ?? "",
       token: token ?? "",
     }),
+  agentSelfUpdate: (id: number, targetImage?: string, containerName?: string) =>
+    req<{ accepted: boolean; operationId?: string; state: string; message?: string }>(
+      "POST",
+      `/api/hosts/${id}/agent-update`,
+      { targetImage: targetImage ?? "", containerName: containerName ?? "" },
+    ),
   deleteHost: (id: number) => req<{ status: string }>("DELETE", `/api/hosts/${id}`),
 
   // Approvals.

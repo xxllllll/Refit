@@ -26,6 +26,29 @@ import { api, ApiError, type Host } from "@/lib/api";
 import { useSSE } from "@/lib/useSSE";
 import { formatTime } from "@/lib/utils";
 
+type HostState = {
+  labelKey: string;
+  variant: "success" | "warning" | "destructive";
+};
+
+function hostState(h: Host): HostState {
+  switch (h.compatibility) {
+    case "local":
+    case "online_compatible":
+      return { labelKey: "hosts.online", variant: "success" };
+    case "online_upgrade_required":
+      return { labelKey: "hosts.upgradeRequired", variant: "warning" };
+    case "auth_failed":
+      return { labelKey: "hosts.authFailed", variant: "destructive" };
+    case "protocol_unsupported":
+      return { labelKey: "hosts.protocolUnsupported", variant: "warning" };
+    default:
+      return h.connected
+        ? { labelKey: "hosts.online", variant: "success" }
+        : { labelKey: "hosts.offline", variant: "destructive" };
+  }
+}
+
 export function HostsPage() {
   const { t } = useTranslation();
   const [hosts, setHosts] = useState<Host[]>([]);
@@ -38,6 +61,7 @@ export function HostsPage() {
   const [renameTarget, setRenameTarget] = useState<Host | null>(null);
   const [renameName, setRenameName] = useState("");
   const [renaming, setRenaming] = useState(false);
+  const [updatingAgent, setUpdatingAgent] = useState<number | null>(null);
 
   // Add-host form.
   const [name, setName] = useState("");
@@ -60,7 +84,7 @@ export function HostsPage() {
   }, [load]);
 
   useSSE((evt) => {
-    if (evt.type === "containers.dirty") load();
+    if (evt.type === "containers.dirty" || evt.type === "hosts.dirty") load();
   }, true);
 
   function resetForm() {
@@ -119,6 +143,19 @@ export function HostsPage() {
     }
   }
 
+  async function updateAgent(h: Host) {
+    setUpdatingAgent(h.id);
+    try {
+      const res = await api.agentSelfUpdate(h.id, "", h.selfUpdate?.containerName);
+      toast.success(res.message || t("hosts.agentUpdateStarted"));
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setUpdatingAgent(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -161,6 +198,7 @@ export function HostsPage() {
             ) : (
               hosts.map((h) => {
                 const isLocal = h.kind === "local";
+                const state = hostState(h);
                 return (
                   <TableRow key={h.id}>
                     <TableCell className="font-medium">
@@ -188,8 +226,8 @@ export function HostsPage() {
                       {isLocal ? t("common.none") : formatTime(h.lastSeenAt)}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={h.connected ? "success" : "destructive"}>
-                        {h.connected ? t("hosts.online") : t("hosts.offline")}
+                      <Badge variant={state.variant} title={h.probeError}>
+                        {t(state.labelKey)}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
@@ -201,6 +239,21 @@ export function HostsPage() {
                       >
                         <Pencil className="h-4 w-4 text-muted-foreground" />
                       </Button>
+                      {!isLocal && h.selfUpdate?.supported && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={updatingAgent === h.id}
+                          onClick={() => updateAgent(h)}
+                          title={t("hosts.agentUpdate")}
+                        >
+                          {updatingAgent === h.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            t("hosts.agentUpdate")
+                          )}
+                        </Button>
+                      )}
                       {!isLocal && (
                         <Button
                           size="icon"

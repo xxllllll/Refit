@@ -273,6 +273,11 @@ const en = {
     cannotReach: "Cannot reach agent",
     online: "Online",
     offline: "Offline",
+    upgradeRequired: "Upgrade required",
+    authFailed: "Auth failed",
+    protocolUnsupported: "Protocol unsupported",
+    agentUpdate: "Upgrade agent",
+    agentUpdateStarted: "Agent upgrade started",
     local: "Local",
     agent: "Agent",
     col: {
@@ -718,6 +723,11 @@ const zh: typeof en = {
     cannotReach: "无法连接 agent",
     online: "在线",
     offline: "离线",
+    upgradeRequired: "需要升级",
+    authFailed: "认证失败",
+    protocolUnsupported: "协议不支持",
+    agentUpdate: "升级 agent",
+    agentUpdateStarted: "Agent 升级已开始",
     local: "本地",
     agent: "Agent",
     col: {

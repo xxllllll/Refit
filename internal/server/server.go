@@ -73,9 +73,9 @@ func New(cfg Config) *Server {
 	return s
 }
 
-// connectAgents registers a remoteWorker for every agent host in the store so
-// the orchestrator can reach them. Reachability is verified lazily on first use;
-// a host that is down simply returns errors and is shown offline.
+// connectAgents registers compatible remote workers from the hosts table.
+// Incompatible agents keep their control path available through /api/hosts,
+// but are not exposed to ordinary detect/update scheduling.
 func (s *Server) connectAgents() {
 	hosts, err := s.store.ListHosts()
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *Server) connectAgents() {
 		if h.Kind != store.HostKindAgent || h.Address == "" {
 			continue
 		}
-		s.reg.Set(h.ID, engine.NewRemoteWorker(h.Address, h.Token))
+		_ = s.agentCompatibilityFor(context.Background(), h)
 	}
 }
 
@@ -116,6 +116,7 @@ func (s *Server) Router() http.Handler {
 			p.Get("/hosts", s.handleListHosts)
 			p.With(s.requireRole(store.RoleAdmin)).Post("/hosts", s.handleCreateHost)
 			p.With(s.requireRole(store.RoleAdmin)).Patch("/hosts/{id}", s.handleUpdateHost)
+			p.With(s.requireRole(store.RoleAdmin)).Post("/hosts/{id}/agent-update", s.handleAgentSelfUpdate)
 			p.With(s.requireRole(store.RoleAdmin)).Delete("/hosts/{id}", s.handleDeleteHost)
 
 			// Containers (host-scoped via ?host= query, default local).
