@@ -173,6 +173,7 @@ A config containing only `credsStore` or `credHelpers` is usually not enough, be
 | `DOCKERDOG_ADMIN_PASSWORD` | — | Admin password, **required on first run**. Ignored once a user exists. |
 | `DOCKERDOG_SECRET` | derived from admin password | Key for encrypting registry credentials at rest. **Set explicitly** in production so credentials survive an admin-password change. |
 | `DOCKERDOG_SECURE_COOKIE` | `false` | Set `true` to mark the session cookie `Secure` (HTTPS). |
+| `DOCKER_CONFIG` | Docker default path | Docker config directory. Set it to `/` and mount the config file at `/config.json` when using host Docker login credentials for private image detection/updates. Usually not needed when credentials are saved in the UI Credentials page. |
 
 ### Agent (`DOCKERDOG_MODE=agent`)
 
@@ -181,6 +182,7 @@ A config containing only `credsStore` or `credHelpers` is usually not enough, be
 | `DOCKERDOG_MODE` | yes | Set to `agent` to run as a remote worker. |
 | `DOCKERDOG_AGENT_TOKEN` | yes | Shared bearer token the control plane must present. The agent refuses to start without it. |
 | `DOCKERDOG_ADDR` | no | Listen address, default `:8080`. Use a distinct port (e.g. `:8091`) if co-located with a server. |
+| `DOCKER_CONFIG` | no | Docker config directory. Set it to `/` and mount the config file at `/config.json` when using the agent host Docker login credentials for private image detection/updates. Usually not needed when credentials are saved in the UI Credentials page. |
 
 Detection schedule, notification URLs, templates, policies, hosts, credentials and users are all
 managed from the UI at runtime.

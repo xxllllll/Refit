@@ -160,6 +160,7 @@ docker exec dockerdog-agent sh -lc 'ls -l /config.json'
 | `DOCKERDOG_ADMIN_PASSWORD` | — | 管理员密码,**首次运行必填**;一旦已有用户则忽略。 |
 | `DOCKERDOG_SECRET` | 由管理员密码派生 | 加密 registry 凭据的密钥。**生产环境请显式设置**,否则改管理员密码会导致已存凭据无法解密。 |
 | `DOCKERDOG_SECURE_COOKIE` | `false` | 设为 `true` 时给会话 Cookie 加 `Secure` 标记(HTTPS 下使用)。 |
+| `DOCKER_CONFIG` | Docker 默认路径 | Docker config 目录。需要通过本机 Docker 登录凭据检测/更新私有镜像时，可设为 `/`，并将配置文件挂载到 `/config.json`。使用 UI Credentials 页面保存凭据时通常不需要设置。 |
 
 ### Agent(`DOCKERDOG_MODE=agent`)
 
@@ -168,6 +169,7 @@ docker exec dockerdog-agent sh -lc 'ls -l /config.json'
 | `DOCKERDOG_MODE` | 是 | 设为 `agent` 即以远程 worker 模式运行。 |
 | `DOCKERDOG_AGENT_TOKEN` | 是 | 共享 bearer token,控制平面须出示相同值;不设置则拒绝启动。 |
 | `DOCKERDOG_ADDR` | 否 | 监听地址,默认 `:8080`;与控制平面同机时请用不同端口(如 `:8091`)。 |
+| `DOCKER_CONFIG` | 否 | Docker config 目录。需要通过 agent 主机本机 Docker 登录凭据检测/更新私有镜像时，可设为 `/`，并将配置文件挂载到 `/config.json`。使用 UI Credentials 页面保存凭据时通常不需要设置。 |
 
 检测计划、通知地址、模板、策略、主机、凭据和用户都在 UI 里运行时管理。
 
