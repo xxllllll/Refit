@@ -2,6 +2,7 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Boxes,
+  Gauge,
   History,
   Settings,
   LogOut,
@@ -41,7 +42,8 @@ export function Layout() {
     end?: boolean;
     minRole?: Role;
   }[] = [
-    { to: "/", icon: Boxes, label: t("nav.containers"), end: true },
+    { to: "/", icon: Gauge, label: t("nav.dashboard"), end: true },
+    { to: "/containers", icon: Boxes, label: t("nav.containers") },
     { to: "/hosts", icon: Server, label: t("nav.hosts") },
     { to: "/approvals", icon: CheckSquare, label: t("nav.approvals") },
     { to: "/history", icon: History, label: t("nav.history") },

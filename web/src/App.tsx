@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import { Layout } from "@/components/Layout";
 import { LoginPage } from "@/pages/LoginPage";
+import { DashboardPage } from "@/pages/DashboardPage";
 import { ContainersPage } from "@/pages/ContainersPage";
 import { HistoryPage } from "@/pages/HistoryPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -48,7 +49,8 @@ function AppRoutes() {
           </RequireAuth>
         }
       >
-        <Route index element={<ContainersPage />} />
+        <Route index element={<DashboardPage />} />
+        <Route path="containers" element={<ContainersPage />} />
         <Route path="history" element={<HistoryPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route
