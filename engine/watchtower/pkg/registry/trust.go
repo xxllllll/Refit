@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 
 	cliconfig "github.com/docker/cli/cli/config"
@@ -89,26 +90,80 @@ func EncodedConfigAuth(imageRef string) (string, error) {
 		return "", err
 	}
 
-	configDir := os.Getenv("DOCKER_CONFIG")
-	if configDir == "" {
-		configDir = cliconfig.Dir()
+	return encodedConfigAuthFromDirs(server, dockerConfigDirs())
+}
+
+func encodedConfigAuthFromDirs(server string, configDirs []string) (string, error) {
+	var firstErr error
+	for _, configDir := range configDirs {
+		auth, found, err := encodedConfigAuthFromDir(server, configDir)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if found {
+			return auth, nil
+		}
 	}
+	if firstErr != nil {
+		return "", firstErr
+	}
+	return "", nil
+}
+
+func encodedConfigAuthFromDir(server, configDir string) (string, bool, error) {
 	configFile, err := cliconfig.Load(configDir)
 	if err != nil {
 		log.Errorf("Unable to find default config file: %s", err)
-		return "", err
+		return "", false, err
 	}
 	credStore := CredentialsStore(*configFile)
-	auth, _ := credStore.Get(server) // returns (types.AuthConfig{}) if server not in credStore
+	auth, err := credStore.Get(server) // returns (types.AuthConfig{}) if server not in credStore
+	if err != nil {
+		log.WithError(err).WithField("config_file", configFile.Filename).Debugf("Could not load credentials for %s", server)
+		return "", false, nil
+	}
 
 	if auth == (types.AuthConfig{}) {
 		log.WithField("config_file", configFile.Filename).Debugf("No credentials for %s found", server)
-		return "", nil
+		return "", false, nil
 	}
 	log.Debugf("Loaded auth credentials for user %s, on registry %s, from file %s", auth.Username, server, configFile.Filename)
 	// CREDENTIAL: Uncomment to log docker config password
 	// log.Tracef("Using auth password %s", auth.Password)
-	return EncodeAuth(auth)
+	encoded, err := EncodeAuth(auth)
+	return encoded, err == nil, err
+}
+
+func dockerConfigDirs() []string {
+	if configDir := os.Getenv("DOCKER_CONFIG"); configDir != "" {
+		return []string{normalizeDockerConfigDir(configDir)}
+	}
+	// Try Docker's standard per-user config first, then the legacy watchtower
+	// mount shape where config.json is placed at container root.
+	return uniqueConfigDirs(cliconfig.Dir(), "/")
+}
+
+func normalizeDockerConfigDir(configDir string) string {
+	if filepath.Base(configDir) == cliconfig.ConfigFileName {
+		return filepath.Dir(configDir)
+	}
+	return configDir
+}
+
+func uniqueConfigDirs(dirs ...string) []string {
+	out := make([]string, 0, len(dirs))
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		out = append(out, dir)
+	}
+	return out
 }
 
 // CredentialsStore returns a new credentials store based
