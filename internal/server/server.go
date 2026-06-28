@@ -124,9 +124,11 @@ func (s *Server) Router() http.Handler {
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/update-stack", s.handleUpdateStack)
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/{name}/update", s.handleUpdateContainer)
 			p.With(s.requireRole(store.RoleOperator)).Put("/containers/{name}/auto-update", s.handleSetAutoUpdate)
+			p.With(s.requireRole(store.RoleOperator)).Post("/update-plan", s.handleUpdatePlan)
 
 			p.With(s.requireRole(store.RoleOperator)).Post("/detect", s.handleDetect)
 			p.Get("/history", s.handleHistory)
+			p.With(s.requireRole(store.RoleAdmin)).Get("/audit", s.handleAudit)
 
 			// Approvals (P4).
 			p.Get("/approvals", s.handleListApprovals)

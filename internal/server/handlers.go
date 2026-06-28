@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -212,6 +213,28 @@ func (s *Server) handleUpdateStack(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": res})
 }
 
+func (s *Server) handleUpdatePlan(w http.ResponseWriter, r *http.Request) {
+	var req updateNamesReq
+	if err := decodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	hostID := hostIDParam(r)
+	if r.URL.Query().Get("hostId") == "0" {
+		hostID = 0
+	}
+	plan, err := s.orch.PlanUpdates(r.Context(), hostID, req.Names)
+	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			writeErr(w, http.StatusConflict, "a detect/update pass is already running")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, plan)
+}
+
 type autoUpdateReq struct {
 	AutoUpdate bool `json:"autoUpdate"`
 }
@@ -286,6 +309,27 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	page := 1
+	if p := r.URL.Query().Get("page"); p != "" {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 {
+			page = n
+		}
+	}
+	const pageSize = 50
+	events, total, err := s.store.ListAuditEvents((page-1)*pageSize, pageSize)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events":   events,
+		"total":    total,
+		"page":     page,
+		"pageSize": pageSize,
+	})
+}
+
 // ---- Settings ----
 
 type settingsDTO struct {
@@ -337,6 +381,16 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.SetSetting(store.SettingMaintenanceWindows, string(winJSON))
 
 	s.applySettings()
+	s.audit(r, "settings.update", "settings", "global", "Updated settings", map[string]any{
+		"pollInterval":       dto.PollInterval,
+		"scheduleSet":        strings.TrimSpace(dto.ScheduleSpec) != "",
+		"notificationUrlCnt": len(cleanStrings(dto.NotificationURLs)),
+		"notifyLang":         lang,
+		"approvalRequired":   dto.ApprovalRequired,
+		"healthCheck":        dto.HealthCheck,
+		"healthTimeout":      dto.HealthTimeout,
+		"windowCount":        len(dto.MaintenanceWindows),
+	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -381,6 +435,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.audit(r, "account.password_change", "user", strconv.FormatUint(uint64(u.ID), 10),
+		"Changed own password", map[string]any{"username": u.Username})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -450,6 +506,10 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	s.reg.Set(h.ID, rw)
 	s.applyCredentials()
 	s.hub.emit(EvtContainersDirty, nil)
+	s.audit(r, "host.create", "host", strconv.FormatUint(uint64(h.ID), 10),
+		"Created host "+h.Name, map[string]any{
+			"name": h.Name, "kind": h.Kind, "address": h.Address, "agentVersion": version,
+		})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": h.ID, "name": h.Name, "address": h.Address, "agentVersion": version,
 	})
@@ -518,6 +578,8 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 			s.reg.Set(uint(id), rw)
 			s.applyCredentials()
 			s.hub.emit(EvtContainersDirty, nil)
+			s.audit(r, "host.update", "host", strconv.FormatUint(id, 10),
+				"Updated host "+req.Name, map[string]any{"name": req.Name, "address": newAddr})
 			writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": req.Name, "address": newAddr})
 			return
 		}
@@ -529,6 +591,8 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.emit(EvtContainersDirty, nil)
+	s.audit(r, "host.update", "host", strconv.FormatUint(id, 10),
+		"Updated host "+req.Name, map[string]any{"name": req.Name})
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": req.Name})
 }
 
@@ -542,11 +606,18 @@ func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "cannot delete the local host")
 		return
 	}
+	h, _ := s.store.GetHost(uint(id))
 	s.reg.Remove(uint(id))
 	if err := s.store.DeleteHost(uint(id)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	name := strconv.FormatUint(id, 10)
+	if h != nil {
+		name = h.Name
+	}
+	s.audit(r, "host.delete", "host", strconv.FormatUint(id, 10),
+		"Deleted host "+name, map[string]any{"name": name})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -578,6 +649,7 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	if actor != nil {
 		actorID = actor.ID
 	}
+	approval, _ := s.store.GetApproval(uint(id))
 	res, err := s.orch.ApproveAndUpdate(r.Context(), uint(id), actorID)
 	if err != nil {
 		if errors.Is(err, ErrBusy) {
@@ -586,6 +658,12 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if approval != nil {
+		s.audit(r, "approval.approve", "approval", strconv.FormatUint(id, 10),
+			"Approved update for "+approval.ContainerName, map[string]any{
+				"hostId": approval.HostID, "container": approval.ContainerName,
+			})
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -601,6 +679,7 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 	if actor != nil {
 		actorID = actor.ID
 	}
+	approval, _ := s.store.GetApproval(uint(id))
 	if err := s.store.DecideApproval(uint(id), store.ApprovalRejected, actorID); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -613,6 +692,12 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.hub.emit(EvtContainersDirty, nil)
+	if approval != nil {
+		s.audit(r, "approval.reject", "approval", strconv.FormatUint(id, 10),
+			"Rejected update for "+approval.ContainerName, map[string]any{
+				"hostId": approval.HostID, "container": approval.ContainerName,
+			})
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -681,6 +766,10 @@ func (s *Server) handleSaveTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applySettings() // rebuild notifier with new templates
+	s.audit(r, "template.save", "template", req.Event,
+		"Saved notification template "+req.Event, map[string]any{
+			"event": req.Event, "enabled": req.Enabled, "custom": strings.TrimSpace(req.Body) != "",
+		})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -691,6 +780,8 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applySettings()
+	s.audit(r, "template.delete", "template", event,
+		"Deleted notification template "+event, map[string]any{"event": event})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -794,6 +885,11 @@ func (s *Server) handleSaveCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyCredentials()
+	registry := strings.TrimSpace(req.Registry)
+	s.audit(r, "credential.save", "credential", registry,
+		"Saved credential for "+registry, map[string]any{
+			"registry": registry, "username": req.Username,
+		})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -803,11 +899,22 @@ func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	credName := strconv.FormatUint(id, 10)
+	if creds, err := s.store.ListCredentials(); err == nil {
+		for _, c := range creds {
+			if c.ID == uint(id) {
+				credName = c.Registry
+				break
+			}
+		}
+	}
 	if err := s.store.DeleteCredential(uint(id)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.applyCredentials()
+	s.audit(r, "credential.delete", "credential", strconv.FormatUint(id, 10),
+		"Deleted credential for "+credName, map[string]any{"registry": credName})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -840,6 +947,8 @@ func (s *Server) handleImportDockerCredentials(w http.ResponseWriter, r *http.Re
 	if imported > 0 {
 		s.applyCredentials()
 	}
+	s.audit(r, "credential.import", "credential", "docker-config",
+		"Imported Docker config credentials", map[string]any{"imported": imported})
 	writeJSON(w, http.StatusOK, map[string]any{"imported": imported})
 }
 
@@ -878,10 +987,13 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid role")
 		return
 	}
-	if _, err := s.auth.CreateUser(req.Username, req.Password, req.Role); err != nil {
+	u, err := s.auth.CreateUser(req.Username, req.Password, req.Role)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.audit(r, "user.create", "user", strconv.FormatUint(uint64(u.ID), 10),
+		"Created user "+u.Username, map[string]any{"username": u.Username, "role": u.Role})
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 }
 
@@ -904,6 +1016,12 @@ func (s *Server) handleSetUserRole(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	username := strconv.FormatUint(id, 10)
+	if u, _ := s.store.GetUser(uint(id)); u != nil {
+		username = u.Username
+	}
+	s.audit(r, "user.role_update", "user", strconv.FormatUint(id, 10),
+		"Updated role for "+username, map[string]any{"username": username, "role": req.Role})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -918,10 +1036,16 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "cannot delete yourself")
 		return
 	}
+	username := strconv.FormatUint(id, 10)
+	if u, _ := s.store.GetUser(uint(id)); u != nil {
+		username = u.Username
+	}
 	if err := s.store.DeleteUser(uint(id)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "user.delete", "user", strconv.FormatUint(id, 10),
+		"Deleted user "+username, map[string]any{"username": username})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

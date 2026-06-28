@@ -31,7 +31,7 @@ const (
 type User struct {
 	ID           uint   `gorm:"primaryKey"`
 	Username     string `gorm:"uniqueIndex;not null"`
-	PasswordHash string `gorm:"not null"`              // bcrypt
+	PasswordHash string `gorm:"not null"`               // bcrypt
 	Role         string `gorm:"not null;default:admin"` // admin|operator|viewer
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
@@ -67,9 +67,9 @@ const (
 	SettingNotifyLang       = "notify_lang"
 
 	// P4 policy settings.
-	SettingApprovalRequired = "approval_required"  // "true"/"false": updates need manual approval
-	SettingHealthCheck      = "health_check"        // "true"/"false": post-update health check + rollback
-	SettingHealthTimeout    = "health_timeout"      // seconds to wait for health after update
+	SettingApprovalRequired   = "approval_required"   // "true"/"false": updates need manual approval
+	SettingHealthCheck        = "health_check"        // "true"/"false": post-update health check + rollback
+	SettingHealthTimeout      = "health_timeout"      // seconds to wait for health after update
 	SettingMaintenanceWindows = "maintenance_windows" // JSON array of windows; empty = always allowed
 )
 
@@ -151,7 +151,7 @@ type UpdateEvent struct {
 	Result        string // success|failed|skipped|rolled_back
 	Trigger       string // manual|auto|label|approval|rollback
 	Message       string
-	ActorUserID   uint // who triggered (0 = system/scheduler)
+	ActorUserID   uint      // who triggered (0 = system/scheduler)
 	CreatedAt     time.Time `gorm:"index"`
 }
 
@@ -192,12 +192,12 @@ type NotifyTemplate struct {
 // encrypted at rest (AES-GCM with a key derived from DOCKERDOG_SECRET). Used to
 // build the registry auth passed to digest comparison / pulls.
 type RegistryCredential struct {
-	ID           uint   `gorm:"primaryKey"`
-	Registry     string `gorm:"uniqueIndex;not null"` // e.g. "ghcr.io", "docker.io", "registry.example.com"
-	Username     string `gorm:"not null"`
-	PasswordEnc  string `gorm:"not null"` // base64(nonce|ciphertext)
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID          uint   `gorm:"primaryKey"`
+	Registry    string `gorm:"uniqueIndex;not null"` // e.g. "ghcr.io", "docker.io", "registry.example.com"
+	Username    string `gorm:"not null"`
+	PasswordEnc string `gorm:"not null"` // base64(nonce|ciphertext)
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // ---- Pending approvals (P4) ----
@@ -219,10 +219,25 @@ type PendingApproval struct {
 	ImageName     string
 	FromDigest    string
 	ToDigest      string
-	Status        string `gorm:"not null;default:pending"` // pending|approved|rejected
+	Status        string    `gorm:"not null;default:pending"` // pending|approved|rejected
 	CreatedAt     time.Time `gorm:"index"`
 	DecidedAt     time.Time
 	DecidedBy     uint // user id
+}
+
+// AuditEvent records successful management actions performed through the
+// control plane. It is separate from UpdateEvent: UpdateEvent is container
+// runtime history, while AuditEvent is admin/operator control-plane history.
+type AuditEvent struct {
+	ID         uint `gorm:"primaryKey"`
+	ActorID    uint `gorm:"index"`
+	ActorName  string
+	Action     string `gorm:"index;not null"`
+	Resource   string `gorm:"index;not null"`
+	ResourceID string
+	Summary    string
+	Metadata   string
+	CreatedAt  time.Time `gorm:"index"`
 }
 
 // AllModels is the migration set passed to AutoMigrate.
@@ -239,6 +254,7 @@ func AllModels() []any {
 		&NotifyTemplate{},
 		&RegistryCredential{},
 		&PendingApproval{},
+		&AuditEvent{},
 	}
 }
 

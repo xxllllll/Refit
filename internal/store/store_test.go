@@ -421,3 +421,34 @@ func TestPendingApprovals(t *testing.T) {
 		t.Fatal("approved item should not be pending")
 	}
 }
+
+func TestAuditEventsPagination(t *testing.T) {
+	s := newTestStore(t)
+
+	for i := 0; i < 5; i++ {
+		if err := s.AddAuditEvent(&AuditEvent{
+			ActorID:   1,
+			ActorName: "admin",
+			Action:    "settings.update",
+			Resource:  "settings",
+			Summary:   "updated",
+			Metadata:  "{}",
+		}); err != nil {
+			t.Fatalf("AddAuditEvent %d: %v", i, err)
+		}
+	}
+
+	events, total, err := s.ListAuditEvents(0, 3)
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	if total != 5 {
+		t.Fatalf("total = %d, want 5", total)
+	}
+	if len(events) != 3 {
+		t.Fatalf("page len = %d, want 3", len(events))
+	}
+	if events[0].ID < events[1].ID {
+		t.Fatalf("events are not newest first: %+v", events)
+	}
+}

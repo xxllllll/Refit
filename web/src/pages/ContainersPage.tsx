@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Boxes,
   Package,
+  ClipboardCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,7 +41,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
-import { api, Container, Host, LOCAL_HOST_ID, ALL_HOSTS_ID } from "@/lib/api";
+import {
+  api,
+  Container,
+  Host,
+  LOCAL_HOST_ID,
+  ALL_HOSTS_ID,
+  roleAtLeast,
+  type UpdatePlanItem,
+  type UpdatePlanResponse,
+} from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useSSE } from "@/lib/useSSE";
 import { cn, shortDigest, formatTime } from "@/lib/utils";
 
@@ -75,6 +86,15 @@ const statusRank: Record<StatusKey, number> = {
   update_available: 3,
   up_to_date: 4,
   unknown: 5,
+};
+
+const decisionVariant: Record<string, "success" | "warning" | "info" | "destructive" | "muted"> = {
+  no_update: "success",
+  manual_available: "warning",
+  auto_update_now: "info",
+  pending_approval: "warning",
+  deferred_window: "muted",
+  detect_failed: "destructive",
 };
 
 // rowKey uniquely identifies a container across hosts. Container names are only
@@ -131,6 +151,7 @@ function patchCachedContainer(target: Container, patch: (container: Container) =
 
 export function ContainersPage() {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const initialSnapshot = pageState.containersByHost.get(pageState.hostId);
   const [hosts, setHosts] = useState<Host[]>(() => pageState.hosts);
   const [hostId, setHostIdState] = useState<number>(() => pageState.hostId);
@@ -145,8 +166,13 @@ export function ContainersPage() {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [plan, setPlan] = useState<UpdatePlanResponse | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [confirmPlan, setConfirmPlan] = useState<UpdatePlanResponse | null>(null);
+  const [confirmPlanning, setConfirmPlanning] = useState(false);
 
   const aggregate = hostId === ALL_HOSTS_ID;
+  const canPreflight = roleAtLeast(user?.role, "operator");
   const loadSeq = useRef(0);
   const activeHostIdRef = useRef(hostId);
   const mountedRef = useRef(true);
@@ -163,6 +189,7 @@ export function ContainersPage() {
     pageState.hostId = next;
     activeHostIdRef.current = next;
     loadSeq.current++;
+    setPlan(null);
     setHostIdState(next);
   }, []);
 
@@ -249,6 +276,31 @@ export function ContainersPage() {
     if (evt.type === "detect.finished") setDetecting(false);
   }, true);
 
+  useEffect(() => {
+    if (confirm?.kind !== "stack" || !canPreflight) {
+      setConfirmPlan(null);
+      setConfirmPlanning(false);
+      return;
+    }
+    let cancelled = false;
+    setConfirmPlan(null);
+    setConfirmPlanning(true);
+    api
+      .updatePlan(confirm.group.hostId, confirm.group.availableNames)
+      .then((res) => {
+        if (!cancelled) setConfirmPlan(res);
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(err instanceof Error ? err.message : "preflight failed");
+      })
+      .finally(() => {
+        if (!cancelled) setConfirmPlanning(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [confirm, canPreflight]);
+
   async function onDetect() {
     setDetecting(true);
     try {
@@ -259,6 +311,19 @@ export function ContainersPage() {
       toast.error(err instanceof Error ? err.message : "detect failed");
     } finally {
       setDetecting(false);
+    }
+  }
+
+  async function onPreflight() {
+    setPlanning(true);
+    try {
+      const res = await api.updatePlan(hostId);
+      setPlan(res);
+      toast.success(t("preflight.done", { total: res.summary.total, updates: res.summary.updates }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "preflight failed");
+    } finally {
+      setPlanning(false);
     }
   }
 
@@ -633,6 +698,66 @@ export function ContainersPage() {
     );
   }
 
+  function PlanItemRow({ item }: { item: UpdatePlanItem }) {
+    const decision = item.decision;
+    return (
+      <div className="grid gap-2 border-t border-border/60 py-3 first:border-t-0 md:grid-cols-[1.2fr_1.4fr_1fr_auto] md:items-center">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">{item.containerName}</span>
+            {aggregate && <Badge variant="muted">{item.hostName}</Badge>}
+            {item.composeProject && <Badge variant="muted">{item.composeProject}</Badge>}
+          </div>
+          {item.error && <p className="mt-1 text-xs text-bad">{item.error}</p>}
+        </div>
+        <div className="break-all text-sm">
+          {item.imageName}
+          {item.imageTag && <span className="text-muted-foreground">:{item.imageTag}</span>}
+        </div>
+        <div className="font-mono text-xs text-muted-foreground">
+          {shortDigest(item.currentDigest)}
+          {item.targetDigest && <> → {shortDigest(item.targetDigest)}</>}
+        </div>
+        <div className="flex flex-wrap justify-start gap-2 md:justify-end">
+          <Badge variant={decisionVariant[decision] ?? "muted"}>
+            {t(`preflight.decision.${decision}`)}
+          </Badge>
+          <Badge variant={item.credentialStatus === "configured" ? "success" : "muted"}>
+            {t(`preflight.credential.${item.credentialStatus}`)}
+          </Badge>
+        </div>
+      </div>
+    );
+  }
+
+  function PlanPanel({ data, compact = false }: { data: UpdatePlanResponse; compact?: boolean }) {
+    return (
+      <div className={cn("rounded-2xl border border-border/70 bg-card", compact ? "p-3" : "p-4")}>
+        <div className="flex flex-wrap items-center gap-2">
+          <ClipboardCheck className="h-4 w-4 text-muted-foreground" />
+          <span className="font-semibold">{t("preflight.title")}</span>
+          <Badge variant="muted">{t("preflight.total", { count: data.summary.total })}</Badge>
+          <Badge variant="warning">{t("preflight.updates", { count: data.summary.updates })}</Badge>
+          {data.summary.pendingApproval > 0 && (
+            <Badge variant="warning">{t("preflight.pending", { count: data.summary.pendingApproval })}</Badge>
+          )}
+          {data.summary.detectFailed > 0 && (
+            <Badge variant="destructive">{t("preflight.failed", { count: data.summary.detectFailed })}</Badge>
+          )}
+        </div>
+        <div className="mt-3">
+          {data.items.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("preflight.empty")}</p>
+          ) : (
+            data.items.map((item) => (
+              <PlanItemRow key={`${item.hostId}/${item.containerName}`} item={item} />
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // Column count for full-width rows (group headers, empty/loading) in each mode.
   const flatColSpan = aggregate ? 7 : 6;
 
@@ -689,12 +814,24 @@ export function ContainersPage() {
             {detecting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
             {t("containers.detectNow")}
           </Button>
+          {canPreflight && (
+            <Button variant="outline" onClick={onPreflight} disabled={planning || detecting}>
+              {planning ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <ClipboardCheck className="mr-2 h-4 w-4" />
+              )}
+              {t("preflight.run")}
+            </Button>
+          )}
           <Button onClick={() => setConfirm({ kind: "all" })} disabled={detecting || availableCount === 0}>
             <ArrowUpCircle className="mr-2 h-4 w-4" />
             {t("containers.updateAll")} {availableCount > 0 && `(${availableCount})`}
           </Button>
         </div>
       </div>
+
+      {plan && <PlanPanel data={plan} />}
 
       {/* Desktop table */}
       <div className="hidden overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm shadow-black/[0.03] md:block dark:shadow-black/20">
@@ -825,6 +962,17 @@ export function ContainersPage() {
                   : t("containers.confirmBody", { name: confirm?.target?.name ?? "" })}
             </DialogDescription>
           </DialogHeader>
+          {confirm?.kind === "stack" && canPreflight && (
+            <div className="max-h-80 overflow-y-auto">
+              {confirmPlanning ? (
+                <div className="flex h-20 items-center justify-center text-muted-foreground">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                </div>
+              ) : confirmPlan ? (
+                <PlanPanel data={confirmPlan} compact />
+              ) : null}
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>
               {t("common.cancel")}

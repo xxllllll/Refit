@@ -151,17 +151,33 @@ func selectAuth(creds map[string]string, imageName string) string {
 	if len(creds) == 0 {
 		return ""
 	}
-	domain, fullRef, err := normalizeImageRef(imageName)
-	if err != nil {
+	scopes := make([]string, 0, len(creds))
+	for scope := range creds {
+		scopes = append(scopes, scope)
+	}
+	scope, ok := MatchingCredentialScope(scopes, imageName)
+	if !ok {
 		return ""
 	}
-	bestScope, bestAuth := "", ""
-	for scope, auth := range creds {
-		if scopeMatches(scope, domain, fullRef) && len(scope) > len(bestScope) {
-			bestScope, bestAuth = scope, auth
+	return creds[scope]
+}
+
+// MatchingCredentialScope returns the most specific stored credential scope
+// that applies to imageName. Scopes can be bare hosts ("ghcr.io") or
+// host/path-prefixes ("ghcr.io/acme"). The same helper is used by the control
+// plane's update plan so credential-status explanations match pull auth.
+func MatchingCredentialScope(scopes []string, imageName string) (string, bool) {
+	domain, fullRef, err := NormalizeImageRef(imageName)
+	if err != nil {
+		return "", false
+	}
+	best := ""
+	for _, scope := range scopes {
+		if scopeMatches(scope, domain, fullRef) && len(scope) > len(best) {
+			best = scope
 		}
 	}
-	return bestAuth
+	return best, best != ""
 }
 
 // scopeMatches reports whether a credential scope applies to an image's
@@ -181,11 +197,11 @@ func scopeMatches(scope, domain, fullRef string) bool {
 	}
 }
 
-// normalizeImageRef returns an image's registry domain and its full
+// NormalizeImageRef returns an image's registry domain and its full
 // "domain/path" reference, applying the same docker.io -> index.docker.io
 // normalization the engine uses (helpers.GetRegistryAddress) so stored Docker
 // Hub credentials (keyed "index.docker.io") match.
-func normalizeImageRef(imageName string) (domain, fullRef string, err error) {
+func NormalizeImageRef(imageName string) (domain, fullRef string, err error) {
 	n, err := reference.ParseNormalizedNamed(imageName)
 	if err != nil {
 		return "", "", err

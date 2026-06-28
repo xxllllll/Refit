@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/xxllllll/dockerdog/internal/auth"
 	"github.com/xxllllll/dockerdog/internal/engine"
 	"github.com/xxllllll/dockerdog/internal/store"
 )
@@ -147,4 +151,111 @@ func TestHandleDetectAutoAppliesEnabledContainer(t *testing.T) {
 	if len(w.updated) != 1 || w.updated[0] != "auto-on" {
 		t.Fatalf("Detect Now did not auto-update enabled stale container: %v", w.updated)
 	}
+}
+
+func TestUpdatePlanRouteOperatorOnlyAndNoHistorySideEffect(t *testing.T) {
+	w := &fakeWorker{
+		views: []engine.ContainerView{{Name: "web", ImageName: "nginx", ImageTag: "latest"}},
+		detect: map[string]engine.DetectResult{
+			"web": {Name: "web", CurrentDigest: "sha256:old", UpdateAvailable: true},
+		},
+	}
+	s, token, st := newHTTPTestServer(t, store.RoleOperator, w)
+	body := bytes.NewBufferString(`{"names":["web"]}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/update-plan?hostId=1", body)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	res := httptest.NewRecorder()
+
+	s.Router().ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", res.Code, res.Body.String())
+	}
+	var plan UpdatePlanResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].ContainerName != "web" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if _, total, _ := st.ListEvents(0, 0, 50); total != 0 {
+		t.Fatalf("update plan wrote history, total = %d", total)
+	}
+
+	viewerServer, viewerToken, _ := newHTTPTestServer(t, store.RoleViewer, w)
+	req = httptest.NewRequest(http.MethodPost, "/api/update-plan", bytes.NewBufferString(`{}`))
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: viewerToken})
+	res = httptest.NewRecorder()
+	viewerServer.Router().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("viewer status = %d, want 403", res.Code)
+	}
+}
+
+func TestAuditRouteAdminOnly(t *testing.T) {
+	w := &fakeWorker{}
+	adminServer, adminToken, st := newHTTPTestServer(t, store.RoleAdmin, w)
+	if err := st.AddAuditEvent(&store.AuditEvent{
+		ActorName: "admin",
+		Action:    "settings.update",
+		Resource:  "settings",
+		Metadata:  "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/audit?page=1", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: adminToken})
+	res := httptest.NewRecorder()
+	adminServer.Router().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("admin status = %d, body = %s", res.Code, res.Body.String())
+	}
+
+	operatorServer, operatorToken, _ := newHTTPTestServer(t, store.RoleOperator, w)
+	req = httptest.NewRequest(http.MethodGet, "/api/audit?page=1", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: operatorToken})
+	res = httptest.NewRecorder()
+	operatorServer.Router().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("operator status = %d, want 403", res.Code)
+	}
+}
+
+func TestSafeAuditMetadataDropsSensitiveKeys(t *testing.T) {
+	raw := safeAuditMetadata(map[string]any{
+		"registry": "ghcr.io",
+		"token":    "agent-token",
+		"password": "secret",
+		"session":  "cookie",
+	})
+	if strings.Contains(raw, "agent-token") || strings.Contains(raw, "secret") || strings.Contains(raw, "cookie") {
+		t.Fatalf("sensitive value leaked into metadata: %s", raw)
+	}
+	if !strings.Contains(raw, "ghcr.io") {
+		t.Fatalf("safe field missing from metadata: %s", raw)
+	}
+}
+
+func newHTTPTestServer(t *testing.T, role string, w engine.Worker) (*Server, string, *store.Store) {
+	t.Helper()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	authSvc := auth.NewService(st, false)
+	if _, err := authSvc.CreateUser("tester", "password123", role); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	token, err := authSvc.Login("tester", "password123")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	s := &Server{
+		store: st,
+		auth:  authSvc,
+		orch:  NewOrchestrator(fakeRegistry{w: w}, st, newSSEHub(), nil),
+		hub:   newSSEHub(),
+	}
+	return s, token, st
 }

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/xxllllll/dockerdog/internal/engine"
 	"github.com/xxllllll/dockerdog/internal/store"
@@ -21,9 +23,13 @@ func (f *fakeWorker) List(context.Context) ([]engine.ContainerView, error) {
 	return f.views, nil
 }
 
-func (f *fakeWorker) Detect(_ context.Context, _ []string) ([]engine.DetectResult, error) {
+func (f *fakeWorker) Detect(_ context.Context, names []string) ([]engine.DetectResult, error) {
+	allowed := nameSet(names)
 	out := make([]engine.DetectResult, 0, len(f.views))
 	for _, v := range f.views {
+		if allowed != nil && !allowed[v.Name] {
+			continue
+		}
 		if r, ok := f.detect[v.Name]; ok {
 			out = append(out, r)
 		}
@@ -52,6 +58,17 @@ func (r fakeRegistry) Worker(hostID uint) (engine.Worker, bool) {
 }
 
 func (r fakeRegistry) HostIDs() []uint { return []uint{store.LocalHostID} }
+
+func nameSet(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[name] = true
+	}
+	return out
+}
 
 func newTestOrch(t *testing.T, w engine.Worker) (*Orchestrator, *store.Store) {
 	t.Helper()
@@ -278,5 +295,136 @@ func TestSingleFlight(t *testing.T) {
 	o.unlock()
 	if _, err := o.DetectAll(context.Background(), false); err != nil {
 		t.Errorf("after unlock detect should run, got %v", err)
+	}
+}
+
+func TestPlanUpdatesDecisionMappingHasNoSideEffects(t *testing.T) {
+	w := &fakeWorker{
+		views: []engine.ContainerView{
+			{Name: "auto-on", ImageName: "nginx", ImageTag: "latest"},
+			{Name: "auto-off", ImageName: "redis", ImageTag: "7"},
+			{Name: "labelled", ImageName: "busybox", ImageTag: "latest", LabelEnabled: true},
+			{Name: "fresh", ImageName: "alpine", ImageTag: "3"},
+			{Name: "broken", ImageName: "ghcr.io/acme/app", ImageTag: "latest"},
+		},
+		detect: map[string]engine.DetectResult{
+			"auto-on":  {Name: "auto-on", CurrentDigest: "sha256:old", UpdateAvailable: true},
+			"auto-off": {Name: "auto-off", CurrentDigest: "sha256:old", UpdateAvailable: true},
+			"labelled": {Name: "labelled", CurrentDigest: "sha256:old", UpdateAvailable: true},
+			"fresh":    {Name: "fresh", CurrentDigest: "sha256:same", UpdateAvailable: false},
+			"broken":   {Name: "broken", Error: "401 unauthorized"},
+		},
+	}
+	o, st := newTestOrch(t, w)
+	if err := st.SetAutoUpdate(store.LocalHostID, "auto-on", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveCredential(&store.RegistryCredential{Registry: "ghcr.io/acme", Username: "u", PasswordEnc: "enc"}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := o.PlanUpdates(context.Background(), store.LocalHostID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byName := map[string]UpdatePlanItem{}
+	for _, item := range plan.Items {
+		byName[item.ContainerName] = item
+	}
+	assertDecision(t, byName, "auto-on", PlanDecisionAutoUpdateNow)
+	assertDecision(t, byName, "auto-off", PlanDecisionManualAvailable)
+	assertDecision(t, byName, "labelled", PlanDecisionAutoUpdateNow)
+	assertDecision(t, byName, "fresh", PlanDecisionNoUpdate)
+	assertDecision(t, byName, "broken", PlanDecisionDetectFailed)
+	if byName["broken"].CredentialStatus != CredentialStatusConfigured {
+		t.Fatalf("broken credential status = %q, want configured", byName["broken"].CredentialStatus)
+	}
+	if len(w.updated) != 0 {
+		t.Fatalf("plan updated containers: %v", w.updated)
+	}
+	if _, total, _ := st.ListEvents(0, 0, 50); total != 0 {
+		t.Fatalf("plan wrote update history, total = %d", total)
+	}
+	if pending, _ := st.ListPendingApprovals(0); len(pending) != 0 {
+		t.Fatalf("plan created approvals: %+v", pending)
+	}
+	if plan.Summary.Updates != 3 || plan.Summary.DetectFailed != 1 {
+		t.Fatalf("summary = %+v", plan.Summary)
+	}
+}
+
+func TestPlanUpdatesApprovalAndWindowDecisions(t *testing.T) {
+	w := &fakeWorker{
+		views: []engine.ContainerView{{Name: "auto-on", ImageName: "nginx", ImageTag: "latest"}},
+		detect: map[string]engine.DetectResult{
+			"auto-on": {Name: "auto-on", UpdateAvailable: true},
+		},
+	}
+	o, st := newTestOrch(t, w)
+	if err := st.SetAutoUpdate(store.LocalHostID, "auto-on", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting(store.SettingApprovalRequired, "true"); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := o.PlanUpdates(context.Background(), store.LocalHostID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDecision(t, onlyPlanItems(plan), "auto-on", PlanDecisionPendingApproval)
+
+	if err := st.SetSetting(store.SettingApprovalRequired, "false"); err != nil {
+		t.Fatal(err)
+	}
+	closedDay := (int(time.Now().Weekday()) + 1) % 7
+	raw, _ := json.Marshal([]maintenanceWindow{{Days: []int{closedDay}, Start: "00:00", End: "23:59"}})
+	if err := st.SetSetting(store.SettingMaintenanceWindows, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = o.PlanUpdates(context.Background(), store.LocalHostID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDecision(t, onlyPlanItems(plan), "auto-on", PlanDecisionDeferredWindow)
+}
+
+func TestPlanUpdatesExplicitNames(t *testing.T) {
+	w := &fakeWorker{
+		views: []engine.ContainerView{
+			{Name: "web", ImageName: "nginx", ImageTag: "latest"},
+			{Name: "db", ImageName: "postgres", ImageTag: "16"},
+		},
+		detect: map[string]engine.DetectResult{
+			"web": {Name: "web", UpdateAvailable: true},
+			"db":  {Name: "db", UpdateAvailable: true},
+		},
+	}
+	o, _ := newTestOrch(t, w)
+	plan, err := o.PlanUpdates(context.Background(), store.LocalHostID, []string{"web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].ContainerName != "web" {
+		t.Fatalf("plan items = %+v, want only web", plan.Items)
+	}
+}
+
+func onlyPlanItems(plan UpdatePlanResponse) map[string]UpdatePlanItem {
+	out := make(map[string]UpdatePlanItem, len(plan.Items))
+	for _, item := range plan.Items {
+		out[item.ContainerName] = item
+	}
+	return out
+}
+
+func assertDecision(t *testing.T, items map[string]UpdatePlanItem, name, want string) {
+	t.Helper()
+	got, ok := items[name]
+	if !ok {
+		t.Fatalf("missing plan item %q in %+v", name, items)
+	}
+	if got.Decision != want {
+		t.Fatalf("%s decision = %q, want %q", name, got.Decision, want)
 	}
 }

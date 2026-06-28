@@ -118,6 +118,55 @@ export interface UpdateResult {
   message?: string;
 }
 
+export type UpdatePlanDecision =
+  | "no_update"
+  | "manual_available"
+  | "auto_update_now"
+  | "pending_approval"
+  | "deferred_window"
+  | "detect_failed";
+
+export type CredentialStatus = "configured" | "not_configured" | "unknown";
+
+export interface UpdatePlanItem {
+  hostId: number;
+  hostName: string;
+  containerName: string;
+  composeProject?: string;
+  composeService?: string;
+  imageName: string;
+  imageTag: string;
+  currentDigest: string;
+  targetDigest?: string;
+  updateAvailable: boolean;
+  autoUpdate: boolean;
+  labelEnabled: boolean;
+  approvalRequired: boolean;
+  insideMaintenanceWindow: boolean;
+  healthCheckEnabled: boolean;
+  healthCheckAvailable: boolean;
+  rollbackSupported: boolean;
+  credentialStatus: CredentialStatus;
+  decision: UpdatePlanDecision;
+  warnings?: string[];
+  error?: string;
+}
+
+export interface UpdatePlanSummary {
+  total: number;
+  updates: number;
+  autoUpdateNow: number;
+  pendingApproval: number;
+  deferredWindow: number;
+  detectFailed: number;
+}
+
+export interface UpdatePlanResponse {
+  items: UpdatePlanItem[];
+  summary: UpdatePlanSummary;
+  generatedAt: string;
+}
+
 export interface UpdateEvent {
   ID: number;
   HostID: number;
@@ -133,6 +182,25 @@ export interface UpdateEvent {
 
 export interface HistoryResponse {
   events: UpdateEvent[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AuditEvent {
+  ID: number;
+  ActorID: number;
+  ActorName: string;
+  Action: string;
+  Resource: string;
+  ResourceID: string;
+  Summary: string;
+  Metadata: string;
+  CreatedAt: string;
+}
+
+export interface AuditResponse {
+  events: AuditEvent[];
   total: number;
   page: number;
   pageSize: number;
@@ -258,9 +326,18 @@ export const api = {
       withHost(`/api/containers/${encodeURIComponent(name)}/auto-update`, hostId),
       { autoUpdate },
     ),
+  updatePlan: (hostId?: number, names?: string[]) =>
+    req<UpdatePlanResponse>(
+      "POST",
+      hostId === ALL_HOSTS_ID
+        ? "/api/update-plan?hostId=0"
+        : withHost("/api/update-plan", hostId),
+      { names: names ?? [] },
+    ),
 
   history: (page: number, hostId?: number) =>
     req<HistoryResponse>("GET", withHost(`/api/history?page=${page}`, hostId)),
+  audit: (page: number) => req<AuditResponse>("GET", `/api/audit?page=${page}`),
 
   getSettings: () => req<Settings>("GET", "/api/settings"),
   putSettings: (s: Settings) => req<{ status: string }>("PUT", "/api/settings", s),

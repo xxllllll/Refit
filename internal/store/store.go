@@ -523,3 +523,30 @@ func (s *Store) DecideApproval(id uint, status string, userID uint) error {
 		"decided_by": userID,
 	}).Error
 }
+
+// ---- Audit events ----
+
+// AddAuditEvent appends a successful management operation audit record.
+func (s *Store) AddAuditEvent(e *AuditEvent) error {
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now()
+	}
+	return s.db.Create(e).Error
+}
+
+// ListAuditEvents returns a page of audit events, newest first.
+func (s *Store) ListAuditEvents(offset, limit int) ([]AuditEvent, int64, error) {
+	var (
+		events []AuditEvent
+		total  int64
+	)
+	if err := s.db.Model(&AuditEvent{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	err := s.db.Model(&AuditEvent{}).
+		Order("created_at DESC, id DESC").
+		Offset(offset).
+		Limit(limit).
+		Find(&events).Error
+	return events, total, err
+}
