@@ -39,16 +39,7 @@ and how they update.
 
 ## Quick start
 
-```bash
-# 1. Grab the bundled docker-compose.yml and change the admin password
-# 2. Launch
-docker compose up -d
-```
-
-Open <http://localhost:8080> and log in as `admin` with the password you set in
-`DOCKERDOG_ADMIN_PASSWORD`.
-
-Minimal `docker-compose.yml`:
+Create a `docker-compose.yml`, set the admin password, then start DockerDog:
 
 ```yaml
 services:
@@ -60,28 +51,42 @@ services:
       - "8080:8080"
     environment:
       DOCKERDOG_ADMIN_PASSWORD: "change-me-please"
-      DOCKERDOG_SECRET: "a-long-random-string"   # stable encryption for credentials; set in production
+      DOCKERDOG_SECRET: "a-long-random-string"
+      # Optional: enable this when DockerDog must read host Docker login
+      # credentials to detect/update private images.
+      # DOCKER_CONFIG: "/"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - dockerdog-data:/data
+      # Optional: private image credentials. See "Private image credentials" below.
+      # - /opt/dockerdog/docker-config.json:/config.json:ro
 
 volumes:
   dockerdog-data:
 ```
 
+Start it:
+
+```bash
+docker compose up -d
+```
+
+Open <http://localhost:8080> and log in as `admin` with `DOCKERDOG_ADMIN_PASSWORD`.
+
 > ⚠️ **Security:** DockerDog talks to the Docker socket, which is equivalent to root on the host.
-> Authentication is always on, but **do not expose it directly to the public internet** — put it
+> Authentication is always on, but do not expose it directly to the public internet; place it
 > behind a reverse proxy or VPN. Set `DOCKERDOG_SECURE_COOKIE=true` when serving over HTTPS. See
 > [SECURITY.md](./SECURITY.md).
 
 ## Running an agent on a remote host
 
-On each remote machine, run the **same image** in agent mode:
+On each remote machine, run the same image in agent mode:
 
 ```yaml
 services:
   dockerdog-agent:
     image: ghcr.io/xxllllll/dockerdog:latest
+    container_name: dockerdog-agent
     restart: unless-stopped
     ports:
       - "8091:8091"           # only needs to be reachable from the control plane
@@ -89,28 +94,35 @@ services:
       DOCKERDOG_MODE: agent
       DOCKERDOG_AGENT_TOKEN: "a-shared-secret-token"
       DOCKERDOG_ADDR: ":8091"
+      # Optional: enable this when DockerDog must read host Docker login
+      # credentials to detect/update private images.
+      # DOCKER_CONFIG: "/"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Optional: private image credentials. See "Private image credentials" below.
+      # - /opt/dockerdog/docker-config.json:/config.json:ro
 ```
 
-Then in the control plane UI, go to **Hosts → Add host**, enter the agent's URL
-(`http://<remote-ip>:8091`) and the same token. Full walkthrough in
+Then in the control plane UI, go to **Hosts → Add host**, enter the agent URL
+(for example, `http://<remote-ip>:8091`) and the same token. Full walkthrough in
 [docs/multi-host.md](./docs/multi-host.md).
 
-Agents use a **push model**: only the control plane initiates connections. The agent never calls
+Agents use a push model: only the control plane connects to the agent. The agent never calls
 home, never schedules, never pulls on its own, and has no database or UI.
 
-## Private images and host Docker credentials
+## Private image credentials
 
-DockerDog runs inside a container, so it can only read Docker login configuration
-that is visible inside that container. A successful `docker pull ghcr.io/...` on
-the host does not automatically make the same credentials available to the
-DockerDog server or agent container. When you do not save registry credentials
-in the UI **Credentials** page, mount each Docker host's own Docker config into
-the matching DockerDog container.
+DockerDog can detect and update private images in two ways:
 
-Recommended setup for the local host and every agent host: create a dedicated
-inline-auth Docker config file on that host:
+1. **Recommended:** save registry credentials in the UI **Credentials** page.
+   This does not depend on the host Docker login state. The control plane uses the credentials for the local host and forwards them to agents for remote hosts.
+
+2. **Use host Docker login credentials:** mount Docker config into the matching DockerDog container.
+   Use this when you want to reuse each host's existing `docker login` credentials.
+
+DockerDog runs inside a container, so it can only read Docker config that is visible inside that container. A successful `docker pull ghcr.io/...` on the host does not mean the DockerDog container can read the same credentials.
+
+Create a dedicated Docker config for DockerDog:
 
 ```bash
 mkdir -p /opt/dockerdog
@@ -119,38 +131,23 @@ cp /opt/dockerdog/config.json /opt/dockerdog/docker-config.json
 chmod 600 /opt/dockerdog/docker-config.json
 ```
 
-Then add this to the control-plane container:
+Then enable it on the corresponding server or agent container:
 
 ```yaml
 environment:
   DOCKER_CONFIG: "/"
 volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
-  - /opt/dockerdog/docker-config.json:/config.json:ro
-  - dockerdog-data:/data
-```
-
-And add this to every agent container:
-
-```yaml
-environment:
-  DOCKERDOG_MODE: agent
-  DOCKERDOG_AGENT_TOKEN: "a-shared-secret-token"
-  DOCKERDOG_ADDR: ":8091"
-  DOCKER_CONFIG: "/"
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
   - /opt/dockerdog/docker-config.json:/config.json:ro
 ```
 
-Verify that the file is visible inside the container:
+Verify that the container can read the file:
 
 ```bash
-docker exec dockerdog sh -lc 'ls -l /config.json && cat /config.json'
-docker exec dockerdog-agent sh -lc 'ls -l /config.json && cat /config.json'
+docker exec dockerdog sh -lc 'ls -l /config.json'
+docker exec dockerdog-agent sh -lc 'ls -l /config.json'
 ```
 
-A usable file usually contains:
+A usable file usually contains `auths`:
 
 ```json
 {
@@ -162,11 +159,7 @@ A usable file usually contains:
 }
 ```
 
-A config containing only `credsStore` or `credHelpers` is usually not enough,
-because the real token lives in a host-side Docker Desktop / Keychain / pass /
-secretservice helper that may not exist inside the container. Credentials saved
-in DockerDog's UI do not depend on host helpers; the control plane uses them for
-the local host and forwards them to agents for remote detection and updates.
+A config containing only `credsStore` or `credHelpers` is usually not enough, because the real token lives in a host-side Docker Desktop / Keychain / pass / secretservice helper that may not exist inside the container.
 
 ## Configuration (environment variables)
 

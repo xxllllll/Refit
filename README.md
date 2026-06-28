@@ -34,15 +34,7 @@ DockerDog 是一个**控制平面**：它把久经考验的 watchtower 更新逻
 
 ## 快速开始
 
-```bash
-# 1. 拉取仓库自带的 docker-compose.yml,改掉里面的管理员密码
-# 2. 启动
-docker compose up -d
-```
-
-打开 <http://localhost:8080>,用 `admin` 和你设置的 `DOCKERDOG_ADMIN_PASSWORD` 登录。
-
-最小 `docker-compose.yml`:
+准备一个 `docker-compose.yml`，修改管理员密码后启动：
 
 ```yaml
 services:
@@ -54,48 +46,70 @@ services:
       - "8080:8080"
     environment:
       DOCKERDOG_ADMIN_PASSWORD: "改成一个强密码"
-      DOCKERDOG_SECRET: "一段足够长的随机字符串"   # 用于加密凭据,生产环境务必固定
+      DOCKERDOG_SECRET: "一段足够长的随机字符串"
+      # 可选：需要读取本机 Docker 登录凭据检测/更新私有镜像时启用
+      # DOCKER_CONFIG: "/"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - dockerdog-data:/data
+      # 可选：私有镜像凭据。见下方“私有镜像凭据”。
+      # - /opt/dockerdog/docker-config.json:/config.json:ro
 
 volumes:
   dockerdog-data:
 ```
 
-> ⚠️ **安全提醒:** DockerDog 直接操作 Docker socket,等同于拥有宿主机 root 权限。鉴权始终开启,但请**不要把它直接暴露到公网** —— 放在反向代理或 VPN 之后。通过 HTTPS 提供服务时,设置 `DOCKERDOG_SECURE_COOKIE=true`。详见 [SECURITY.md](./SECURITY.md)。
+启动：
+
+```bash
+docker compose up -d
+```
+
+打开 <http://localhost:8080>，使用 `admin` 和 `DOCKERDOG_ADMIN_PASSWORD` 登录。
+
+> ⚠️ **安全提醒**：DockerDog 直接操作 Docker socket，等同于拥有宿主机 root 权限。鉴权始终开启，但不要直接暴露到公网；建议放在反向代理或 VPN 后面。通过 HTTPS 提供服务时，设置 `DOCKERDOG_SECURE_COOKIE=true`。详见 [SECURITY.md](./SECURITY.md)。
 
 ## 在远程主机上运行 agent
 
-在每台远程机器上,用**同一个镜像**以 agent 模式运行:
+在每台远程机器上运行同一个镜像，并切换到 agent 模式：
 
 ```yaml
 services:
   dockerdog-agent:
     image: ghcr.io/xxllllll/dockerdog:latest
+    container_name: dockerdog-agent
     restart: unless-stopped
     ports:
-      - "8091:8091"           # 只需控制平面能访问到,无需暴露公网
+      - "8091:8091"           # 只需控制平面能访问到，无需暴露公网
     environment:
       DOCKERDOG_MODE: agent
       DOCKERDOG_AGENT_TOKEN: "一段共享密钥 token"
       DOCKERDOG_ADDR: ":8091"
+      # 可选：需要读取本机 Docker 登录凭据检测/更新私有镜像时启用
+      # DOCKER_CONFIG: "/"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # 可选：私有镜像凭据。见下方“私有镜像凭据”。
+      # - /opt/dockerdog/docker-config.json:/config.json:ro
 ```
 
-然后在控制平面 UI 里 **Hosts → Add host**,填入 agent 地址(`http://<远程IP>:8091`)和相同的 token。完整说明见 [docs/multi-host.md](./docs/multi-host.md)。
+然后在控制平面 UI 中进入 **Hosts → Add host**，填写 agent 地址（例如 `http://<远程IP>:8091`）和相同的 token。完整说明见 [docs/multi-host.md](./docs/multi-host.md)。
 
-agent 采用**推模型**:只有控制平面主动发起连接,agent 自身不会回连、不调度、不主动拉取,也没有数据库和 UI。
+agent 采用推模型：只有控制平面主动连接 agent；agent 不回连、不调度、不主动拉取，也没有数据库和 UI。
 
-## 私有镜像的本机 Docker 登录凭据
+## 私有镜像凭据
 
-DockerDog 运行在容器中时,只能读取容器内可见的 Docker 登录配置。宿主机上
-`docker pull ghcr.io/...` 成功,不代表 DockerDog 或 agent 容器自动拥有同一份
-凭据。若不在前端 **Credentials** 页面保存 registry 凭据,请把每台 Docker 主机
-自己的 Docker config 挂载进对应的 DockerDog 容器。
+有两种方式让 DockerDog 检测和更新私有镜像：
 
-推荐在 local 主机和每台 agent 主机都使用独立的 inline auth 配置文件:
+1. **推荐方式**：在 UI 的 **Credentials** 页面保存 registry 凭据。
+   这种方式不依赖宿主机 Docker 登录状态；控制平面会用于 local 主机，并下发给 agent 用于远程主机。
+
+2. **使用本机 Docker 登录凭据**：把 Docker config 挂载进对应的 DockerDog 容器。
+   适用于你希望复用每台主机已有的 `docker login` 凭据。
+
+DockerDog 运行在容器中，只能读取容器内可见的 Docker config。宿主机上 `docker pull ghcr.io/...` 成功，并不代表 DockerDog 容器能读到同一份凭据。
+
+推荐为 DockerDog 创建专用 Docker config：
 
 ```bash
 mkdir -p /opt/dockerdog
@@ -104,38 +118,23 @@ cp /opt/dockerdog/config.json /opt/dockerdog/docker-config.json
 chmod 600 /opt/dockerdog/docker-config.json
 ```
 
-然后给控制平面容器增加:
+然后在对应的 server 或 agent 容器中启用：
 
 ```yaml
 environment:
   DOCKER_CONFIG: "/"
 volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
-  - /opt/dockerdog/docker-config.json:/config.json:ro
-  - dockerdog-data:/data
-```
-
-给每个 agent 容器增加:
-
-```yaml
-environment:
-  DOCKERDOG_MODE: agent
-  DOCKERDOG_AGENT_TOKEN: "一段共享密钥 token"
-  DOCKERDOG_ADDR: ":8091"
-  DOCKER_CONFIG: "/"
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
   - /opt/dockerdog/docker-config.json:/config.json:ro
 ```
 
-容器内必须能读到凭据:
+验证容器内能读取凭据：
 
 ```bash
-docker exec dockerdog sh -lc 'ls -l /config.json && cat /config.json'
-docker exec dockerdog-agent sh -lc 'ls -l /config.json && cat /config.json'
+docker exec dockerdog sh -lc 'ls -l /config.json'
+docker exec dockerdog-agent sh -lc 'ls -l /config.json'
 ```
 
-有效文件通常包含:
+有效配置通常包含 `auths`：
 
 ```json
 {
@@ -147,10 +146,7 @@ docker exec dockerdog-agent sh -lc 'ls -l /config.json && cat /config.json'
 }
 ```
 
-只有 `credsStore` 或 `credHelpers` 的配置通常不够,因为真实 token 在宿主机的
-Docker Desktop / Keychain / pass / secretservice helper 中,容器内未必有同样的
-helper。前端 **Credentials** 页面保存的凭据不依赖宿主机 helper,会被控制平面
-用于 local 主机,并下发给 agent 用于远程主机检测和更新。
+只有 `credsStore` 或 `credHelpers` 的配置通常不够，因为真实 token 在宿主机的 Docker Desktop / Keychain / pass / secretservice helper 中，容器内未必有同样的 helper。
 
 ## 配置(环境变量)
 
