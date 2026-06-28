@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/xxllllll/dockerdog/internal/auth"
@@ -153,6 +155,42 @@ func TestHandleDetectAutoAppliesEnabledContainer(t *testing.T) {
 	}
 }
 
+func TestHandleListContainersReturnsCachedSnapshotWithoutWaitingForWorker(t *testing.T) {
+	w := &failingListWorker{}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if err := st.UpsertCache(&store.ContainerCache{
+		HostID:          store.LocalHostID,
+		Name:            "cached-web",
+		ImageName:       "nginx",
+		ImageTag:        "latest",
+		Running:         true,
+		Status:          "up_to_date",
+		LastCheckedAt:   time.Now(),
+		UpdateAvailable: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{store: st, orch: NewOrchestrator(fakeRegistry{w: w}, st, newSSEHub(), nil)}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/containers?hostId=1", nil)
+	res := httptest.NewRecorder()
+	s.handleListContainers(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", res.Code, res.Body.String())
+	}
+	var body ContainersResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Containers) != 1 || body.Containers[0].Name != "cached-web" {
+		t.Fatalf("containers = %+v", body.Containers)
+	}
+}
+
 func TestUpdatePlanRouteOperatorOnlyAndNoHistorySideEffect(t *testing.T) {
 	w := &fakeWorker{
 		views: []engine.ContainerView{{Name: "web", ImageName: "nginx", ImageTag: "latest"}},
@@ -190,6 +228,20 @@ func TestUpdatePlanRouteOperatorOnlyAndNoHistorySideEffect(t *testing.T) {
 	if res.Code != http.StatusForbidden {
 		t.Fatalf("viewer status = %d, want 403", res.Code)
 	}
+}
+
+type failingListWorker struct{}
+
+func (w *failingListWorker) List(context.Context) ([]engine.ContainerView, error) {
+	return nil, errors.New("live docker list should not block cached response")
+}
+
+func (w *failingListWorker) Detect(context.Context, []string) ([]engine.DetectResult, error) {
+	return nil, nil
+}
+
+func (w *failingListWorker) Update(context.Context, string) (engine.UpdateResult, error) {
+	return engine.UpdateResult{}, nil
 }
 
 func TestAuditRouteAdminOnly(t *testing.T) {

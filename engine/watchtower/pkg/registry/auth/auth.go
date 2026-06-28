@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
-	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/helpers"
-	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/types"
 	ref "github.com/distribution/reference"
 	"github.com/sirupsen/logrus"
+	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/registry/helpers"
+	"github.com/xxllllll/dockerdog/engine/watchtower/pkg/types"
 )
+
+var tokenHTTPClient = &http.Client{Timeout: 15 * time.Second}
 
 // ChallengeHeader is the HTTP Header containing challenge instructions
 const ChallengeHeader = "WWW-Authenticate"
@@ -33,9 +36,8 @@ func GetToken(container types.Container, registryAuth string) (string, error) {
 		return "", err
 	}
 
-	client := &http.Client{}
 	var res *http.Response
-	if res, err = client.Do(req); err != nil {
+	if res, err = tokenHTTPClient.Do(req); err != nil {
 		return "", err
 	}
 	defer res.Body.Close()
@@ -74,7 +76,6 @@ func GetChallengeRequest(URL url.URL) (*http.Request, error) {
 
 // GetBearerHeader tries to fetch a bearer token from the registry based on the challenge instructions
 func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) (string, error) {
-	client := http.Client{}
 	authURL, err := GetAuthURL(challenge, imageRef)
 
 	if err != nil {
@@ -96,9 +97,10 @@ func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) 
 	}
 
 	var authResponse *http.Response
-	if authResponse, err = client.Do(r); err != nil {
+	if authResponse, err = tokenHTTPClient.Do(r); err != nil {
 		return "", err
 	}
+	defer authResponse.Body.Close()
 
 	body, _ := io.ReadAll(authResponse.Body)
 	tokenResponse := &types.TokenResponse{}

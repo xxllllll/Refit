@@ -560,7 +560,7 @@ export function ContainersPage() {
         </TableCell>
         <TableCell className="text-sm">
           {c.imageName}
-          <span className="text-muted-foreground">:{c.imageTag}</span>
+          {c.imageTag && <span className="text-muted-foreground">:{c.imageTag}</span>}
         </TableCell>
         <TableCell className="font-mono text-xs text-muted-foreground">
           {shortDigest(c.currentDigest)}
@@ -619,7 +619,7 @@ export function ContainersPage() {
 
         <div className="mt-2 break-all text-sm">
           {c.imageName}
-          <span className="text-muted-foreground">:{c.imageTag}</span>
+          {c.imageTag && <span className="text-muted-foreground">:{c.imageTag}</span>}
         </div>
         <div className="mt-1 font-mono text-xs text-muted-foreground">
           {shortDigest(c.currentDigest)}

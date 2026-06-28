@@ -106,31 +106,64 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
 	// hostId=0 (explicit) → aggregate across all connected hosts. Absent or a
 	// specific id → that single host (absent defaults to local).
+	scopeID := hostIDParam(r)
 	if v := r.URL.Query().Get("hostId"); v == "0" {
+		scopeID = 0
 		list, err := s.orch.ListAllContainers(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "failed to list containers: "+err.Error())
 			return
 		}
-		resp := map[string]any{"containers": list, "hostId": 0}
-		if last, _ := s.store.LastDetectionRun(); last != nil {
-			resp["lastDetection"] = last
-		}
-		writeJSON(w, http.StatusOK, resp)
+		writeJSON(w, http.StatusOK, s.containersResponse(scopeID, list))
 		return
 	}
-	hostID := hostIDParam(r)
-	list, err := s.orch.ListContainers(r.Context(), hostID)
+	list, err := s.orch.ListContainers(r.Context(), scopeID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to list containers: "+err.Error())
 		return
 	}
-	last, _ := s.store.LastDetectionRun()
-	resp := map[string]any{"containers": list, "hostId": hostID}
-	if last != nil {
-		resp["lastDetection"] = last
+	writeJSON(w, http.StatusOK, s.containersResponse(scopeID, list))
+}
+
+func (s *Server) containersResponse(hostID uint, list []ContainerDTO) ContainersResponse {
+	snapshotAt, stale, refreshing, hostErrors := s.orch.SnapshotState(hostID)
+	if stale && !refreshing && s.orch.RefreshContainersAsync(hostID) {
+		refreshing = true
 	}
-	writeJSON(w, http.StatusOK, resp)
+	resp := ContainersResponse{
+		Containers: list,
+		HostID:     hostID,
+		SnapshotAt: snapshotAt,
+		Refreshing: refreshing,
+		Stale:      stale,
+		HostErrors: hostErrors,
+	}
+	if s.store != nil {
+		last, _ := s.store.LastDetectionRun()
+		if last != nil {
+			resp.LastDetection = &DetectionRunDTO{
+				ID:         last.ID,
+				StartedAt:  last.StartedAt,
+				FinishedAt: last.FinishedAt,
+				Checked:    last.Checked,
+				Found:      last.Found,
+			}
+		}
+	}
+	return resp
+}
+
+func (s *Server) handleRefreshContainers(w http.ResponseWriter, r *http.Request) {
+	hostID := hostIDParam(r)
+	if r.URL.Query().Get("hostId") == "0" {
+		hostID = 0
+	}
+	started := s.orch.RefreshContainersAsync(hostID)
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"hostId":     hostID,
+		"refreshing": true,
+		"started":    started,
+	})
 }
 
 func (s *Server) handleUpdateContainer(w http.ResponseWriter, r *http.Request) {

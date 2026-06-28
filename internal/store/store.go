@@ -343,6 +343,16 @@ func (s *Store) ListAllCache() ([]ContainerCache, error) {
 	return cs, err
 }
 
+// DeleteCacheExcept removes cached rows for a host that are not present in the
+// latest inventory. Passing an empty names slice clears the host cache.
+func (s *Store) DeleteCacheExcept(hostID uint, names []string) error {
+	q := s.db.Where("host_id = ?", hostID)
+	if len(names) == 0 {
+		return q.Delete(&ContainerCache{}).Error
+	}
+	return q.Where("name NOT IN ?", names).Delete(&ContainerCache{}).Error
+}
+
 // GetCache returns one cached container, or (nil, nil) if absent.
 func (s *Store) GetCache(hostID uint, name string) (*ContainerCache, error) {
 	var c ContainerCache

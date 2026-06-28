@@ -14,6 +14,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,16 +33,21 @@ type Registry interface {
 
 // Orchestrator coordinates detection and updates across all hosts.
 type Orchestrator struct {
-	reg    Registry
-	store  *store.Store
-	hub    *sseHub
+	reg   Registry
+	store *store.Store
+	hub   *sseHub
 
 	mu      sync.Mutex // single-flight: serializes detect/update passes
 	running bool
 
-	nmu    sync.Mutex
-	notify *notify.Notifier
+	nmu            sync.Mutex
+	notify         *notify.Notifier
+	refresh        sync.Mutex
+	runningRefresh map[uint]bool
+	refreshErrors  map[uint]string
 }
+
+const containerSnapshotStaleAfter = 60 * time.Second
 
 // NewOrchestrator builds the orchestrator over a worker registry.
 func NewOrchestrator(reg Registry, st *store.Store, hub *sseHub, n *notify.Notifier) *Orchestrator {
@@ -87,77 +93,280 @@ func (o *Orchestrator) loadPolicy() policy {
 
 // ---- Listing ----
 
-// ListContainers returns the merged live+cached view for one host.
+// ListContainers returns the cached snapshot for one host. It intentionally
+// avoids live Docker/agent reads so UI pages can render quickly.
 func (o *Orchestrator) ListContainers(ctx context.Context, hostID uint) ([]ContainerDTO, error) {
-	w, ok := o.reg.Worker(hostID)
-	if !ok {
-		return nil, fmt.Errorf("host %d not connected", hostID)
-	}
-	hostName := o.hostName(hostID)
-	views, err := w.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	prefs, err := o.store.AutoUpdatePrefsForHost(hostID)
-	if err != nil {
-		return nil, err
-	}
 	cache, err := o.store.ListCache(hostID)
 	if err != nil {
 		return nil, err
 	}
-	cacheByName := make(map[string]store.ContainerCache, len(cache))
-	for _, c := range cache {
-		cacheByName[c.Name] = c
-	}
+	return o.cacheRowsToDTO(hostID, cache)
+}
 
-	out := make([]ContainerDTO, 0, len(views))
-	for _, v := range views {
-		dto := ContainerDTO{
-			HostID:         hostID,
-			HostName:       hostName,
-			Name:           v.Name,
-			ImageName:      v.ImageName,
-			ImageTag:       v.ImageTag,
-			CurrentDigest:  v.CurrentDigest,
-			Running:        v.Running,
-			LabelEnabled:   v.LabelEnabled,
-			AutoUpdate:     prefs[v.Name] || v.LabelEnabled,
-			PrefSet:        prefs[v.Name],
-			ComposeProject: v.ComposeProject,
-			ComposeService: v.ComposeService,
+// ListAllContainers returns the cached snapshot across every known host.
+func (o *Orchestrator) ListAllContainers(ctx context.Context) ([]ContainerDTO, error) {
+	cache, err := o.store.ListAllCache()
+	if err != nil {
+		return nil, err
+	}
+	byHost := make(map[uint][]store.ContainerCache)
+	for _, c := range cache {
+		byHost[c.HostID] = append(byHost[c.HostID], c)
+	}
+	var out []ContainerDTO
+	for _, hostID := range o.reg.HostIDs() {
+		list, err := o.cacheRowsToDTO(hostID, byHost[hostID])
+		if err != nil {
+			continue
 		}
-		if c, ok := cacheByName[v.Name]; ok {
-			dto.UpdateAvailable = c.UpdateAvailable
-			dto.Status = c.Status
-			dto.LastCheckedAt = c.LastCheckedAt
-			if dto.Status == "" {
-				dto.Status = deriveStatus(c.UpdateAvailable)
-			}
-		} else {
-			dto.Status = "unknown"
+		out = append(out, list...)
+	}
+	return out, nil
+}
+
+func (o *Orchestrator) cacheRowsToDTO(hostID uint, cache []store.ContainerCache) ([]ContainerDTO, error) {
+	hostName := o.hostName(hostID)
+	prefs, err := o.store.AutoUpdatePrefsForHost(hostID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ContainerDTO, 0, len(cache))
+	for _, c := range cache {
+		pref, prefSet := prefs[c.Name]
+		imageName, imageTag := normalizeCacheImage(c.ImageName, c.ImageTag)
+		dto := ContainerDTO{
+			HostID:          hostID,
+			HostName:        hostName,
+			Name:            c.Name,
+			ImageName:       imageName,
+			ImageTag:        imageTag,
+			CurrentDigest:   c.CurrentDigest,
+			Running:         c.Running,
+			LabelEnabled:    c.LabelEnabled,
+			AutoUpdate:      pref || c.LabelEnabled,
+			PrefSet:         prefSet,
+			ComposeProject:  c.ComposeProject,
+			ComposeService:  c.ComposeService,
+			UpdateAvailable: c.UpdateAvailable,
+			Status:          c.Status,
+			LastCheckedAt:   c.LastCheckedAt,
+		}
+		if dto.Status == "" {
+			dto.Status = deriveStatus(c.UpdateAvailable)
 		}
 		out = append(out, dto)
 	}
 	return out, nil
 }
 
-// ListAllContainers returns the merged view across every connected host. A host
-// whose listing fails (e.g. an agent that just dropped) is skipped rather than
-// failing the whole request, so the aggregate view stays useful when some hosts
-// are flaky. Containers are ordered by (hostID, name) for a stable default.
-func (o *Orchestrator) ListAllContainers(ctx context.Context) ([]ContainerDTO, error) {
-	var out []ContainerDTO
-	for _, hostID := range o.reg.HostIDs() {
-		list, err := o.ListContainers(ctx, hostID)
-		if err != nil {
-			// Skip a host that can't be listed right now; the per-host view
-			// will surface the error if the user scopes to it.
-			continue
-		}
-		out = append(out, list...)
+func normalizeCacheImage(imageName, imageTag string) (string, string) {
+	if imageTag != "" {
+		return imageName, imageTag
 	}
-	return out, nil
+	if at := strings.Index(imageName, "@"); at >= 0 {
+		return imageName[:at], ""
+	}
+	lastColon := strings.LastIndex(imageName, ":")
+	lastSlash := strings.LastIndex(imageName, "/")
+	if lastColon < 0 || lastColon < lastSlash {
+		return imageName, imageTag
+	}
+	return imageName[:lastColon], imageName[lastColon+1:]
+}
+
+func (o *Orchestrator) SnapshotState(hostID uint) (*time.Time, bool, bool, map[uint]string) {
+	cache, err := o.snapshotRows(hostID)
+	if err != nil {
+		return nil, true, o.isRefreshing(hostID), map[uint]string{hostID: err.Error()}
+	}
+	var latest *time.Time
+	for i := range cache {
+		ts := cache[i].UpdatedAt
+		if latest == nil || ts.After(*latest) {
+			latest = &ts
+		}
+	}
+	stale := latest == nil || time.Since(*latest) > containerSnapshotStaleAfter
+	return latest, stale, o.isRefreshing(hostID), o.refreshErrorsFor(hostID)
+}
+
+func (o *Orchestrator) snapshotRows(hostID uint) ([]store.ContainerCache, error) {
+	if hostID == 0 {
+		return o.store.ListAllCache()
+	}
+	return o.store.ListCache(hostID)
+}
+
+func (o *Orchestrator) RefreshContainersAsync(hostID uint) bool {
+	if !o.markRefreshStarted(hostID) {
+		return false
+	}
+	ids := []uint{hostID}
+	if hostID == 0 {
+		ids = o.reg.HostIDs()
+	}
+	go o.refreshContainers(ids, hostID)
+	return true
+}
+
+func (o *Orchestrator) refreshContainers(hostIDs []uint, marker uint) {
+	defer o.markRefreshDone(marker)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, hostID := range hostIDs {
+		if err := o.refreshHost(ctx, hostID); err != nil {
+			o.setRefreshError(hostID, err)
+		} else {
+			o.setRefreshError(hostID, nil)
+		}
+	}
+	o.hub.emit(EvtContainersDirty, nil)
+}
+
+func (o *Orchestrator) refreshHost(ctx context.Context, hostID uint) error {
+	w, ok := o.reg.Worker(hostID)
+	if !ok {
+		return fmt.Errorf("host %d not connected", hostID)
+	}
+	views, err := w.List(ctx)
+	if err != nil {
+		return err
+	}
+	oldRows, err := o.store.ListCache(hostID)
+	if err != nil {
+		return err
+	}
+	oldByName := make(map[string]store.ContainerCache, len(oldRows))
+	for _, c := range oldRows {
+		oldByName[c.Name] = c
+	}
+	names := make([]string, 0, len(views))
+	for _, v := range views {
+		names = append(names, v.Name)
+		c := cacheFromView(hostID, v, oldByName[v.Name])
+		if err := o.store.UpsertCache(&c); err != nil {
+			return err
+		}
+	}
+	return o.store.DeleteCacheExcept(hostID, names)
+}
+
+func cacheFromView(hostID uint, v engine.ContainerView, old store.ContainerCache) store.ContainerCache {
+	status := old.Status
+	if status == "" {
+		status = "unknown"
+	}
+	return store.ContainerCache{
+		HostID:          hostID,
+		Name:            v.Name,
+		ImageName:       v.ImageName,
+		ImageTag:        v.ImageTag,
+		CurrentDigest:   firstNonEmpty(v.CurrentDigest, old.CurrentDigest),
+		Running:         v.Running,
+		UpdateAvailable: old.UpdateAvailable,
+		Status:          status,
+		LabelEnabled:    v.LabelEnabled,
+		ComposeProject:  v.ComposeProject,
+		ComposeService:  v.ComposeService,
+		LastCheckedAt:   old.LastCheckedAt,
+	}
+}
+
+func imageLabel(v engine.ContainerView) string {
+	if v.ImageTag == "" {
+		return v.ImageName
+	}
+	return v.ImageName + ":" + v.ImageTag
+}
+
+func listAndDetect(
+	ctx context.Context,
+	w engine.Worker,
+	names []string,
+) ([]engine.ContainerView, []engine.DetectResult, error) {
+	if d, ok := w.(engine.InventoryDetector); ok {
+		return d.ListAndDetect(ctx, names)
+	}
+	views, err := w.List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	results, err := w.Detect(ctx, names)
+	if err != nil {
+		return nil, nil, err
+	}
+	return views, results, nil
+}
+
+func (o *Orchestrator) markRefreshStarted(hostID uint) bool {
+	o.refresh.Lock()
+	defer o.refresh.Unlock()
+	if o.runningRefresh == nil {
+		o.runningRefresh = map[uint]bool{}
+	}
+	if o.runningRefresh[hostID] {
+		return false
+	}
+	o.runningRefresh[hostID] = true
+	return true
+}
+
+func (o *Orchestrator) markRefreshDone(hostID uint) {
+	o.refresh.Lock()
+	delete(o.runningRefresh, hostID)
+	o.refresh.Unlock()
+}
+
+func (o *Orchestrator) isRefreshing(hostID uint) bool {
+	o.refresh.Lock()
+	defer o.refresh.Unlock()
+	if o.runningRefresh[hostID] {
+		return true
+	}
+	if hostID != 0 {
+		return o.runningRefresh[0]
+	}
+	for _, running := range o.runningRefresh {
+		if running {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *Orchestrator) setRefreshError(hostID uint, err error) {
+	o.refresh.Lock()
+	defer o.refresh.Unlock()
+	if o.refreshErrors == nil {
+		o.refreshErrors = map[uint]string{}
+	}
+	if err == nil {
+		delete(o.refreshErrors, hostID)
+		return
+	}
+	o.refreshErrors[hostID] = err.Error()
+}
+
+func (o *Orchestrator) refreshErrorsFor(hostID uint) map[uint]string {
+	o.refresh.Lock()
+	defer o.refresh.Unlock()
+	if len(o.refreshErrors) == 0 {
+		return nil
+	}
+	out := map[uint]string{}
+	if hostID != 0 {
+		if msg := o.refreshErrors[hostID]; msg != "" {
+			out[hostID] = msg
+		}
+	} else {
+		for id, msg := range o.refreshErrors {
+			out[id] = msg
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // autoUpdateEnabled reports whether a container should be auto-updated on a host.
@@ -255,20 +464,15 @@ func (o *Orchestrator) detectHostLocked(ctx context.Context, hostID uint, autoAp
 		return summary, nil, nil, nil // host offline; skip silently
 	}
 
-	views, err := w.List(ctx)
+	views, results, err := listAndDetect(ctx, w, nil)
 	if err != nil {
 		return summary, nil, nil, nil
 	}
 	labelByName := make(map[string]bool, len(views))
-	imageByName := make(map[string]string, len(views))
+	viewByName := make(map[string]engine.ContainerView, len(views))
 	for _, v := range views {
 		labelByName[v.Name] = v.LabelEnabled
-		imageByName[v.Name] = v.ImageName + ":" + v.ImageTag
-	}
-
-	results, err := w.Detect(ctx, nil)
-	if err != nil {
-		return summary, nil, nil, nil
+		viewByName[v.Name] = v
 	}
 	summary.Checked = len(results)
 
@@ -290,18 +494,22 @@ func (o *Orchestrator) detectHostLocked(ctx context.Context, hostID uint, autoAp
 		_ = o.store.UpsertCache(&store.ContainerCache{
 			HostID:          hostID,
 			Name:            r.Name,
-			ImageName:       imageByName[r.Name],
+			ImageName:       viewByName[r.Name].ImageName,
+			ImageTag:        viewByName[r.Name].ImageTag,
 			CurrentDigest:   r.CurrentDigest,
+			Running:         viewByName[r.Name].Running,
 			UpdateAvailable: r.UpdateAvailable && r.Error == "",
 			Status:          status,
 			LabelEnabled:    labelByName[r.Name],
+			ComposeProject:  viewByName[r.Name].ComposeProject,
+			ComposeService:  viewByName[r.Name].ComposeService,
 			LastCheckedAt:   time.Now(),
 		})
 
 		if r.Error != "" || !r.UpdateAvailable {
 			continue
 		}
-		o.hub.emit(EvtContainerStale, map[string]any{"hostId": hostID, "name": r.Name, "image": imageByName[r.Name]})
+		o.hub.emit(EvtContainerStale, map[string]any{"hostId": hostID, "name": r.Name, "image": imageLabel(viewByName[r.Name])})
 
 		isAuto := autoApply && o.autoUpdateEnabled(hostID, r.Name, labelByName[r.Name])
 		if !isAuto {
@@ -312,7 +520,7 @@ func (o *Orchestrator) detectHostLocked(ctx context.Context, hostID uint, autoAp
 		// Auto-update is on for this container. Apply P4 policy gates.
 		if pol.approvalRequired {
 			// Create a pending approval instead of updating now.
-			if o.recordApproval(hostID, r.Name, imageByName[r.Name], r.CurrentDigest) {
+			if o.recordApproval(hostID, r.Name, imageLabel(viewByName[r.Name]), r.CurrentDigest) {
 				o.markCacheStatus(hostID, r.Name, "pending_approval")
 				newApprovals = append(newApprovals, hostName+"/"+r.Name)
 			}
@@ -334,7 +542,7 @@ func (o *Orchestrator) detectHostLocked(ctx context.Context, hostID uint, autoAp
 			autoUpdated = append(autoUpdated, notify.UpdatedItem{
 				Host:       hostName,
 				Name:       r.Name,
-				Image:      imageByName[r.Name],
+				Image:      imageLabel(viewByName[r.Name]),
 				FromDigest: res.FromDigest,
 				ToDigest:   res.ToDigest,
 			})
@@ -601,7 +809,10 @@ func (o *Orchestrator) updateCacheAfter(hostID uint, name string, result engine.
 
 func (o *Orchestrator) cacheImageName(hostID uint, name string) string {
 	if c, _ := o.store.GetCache(hostID, name); c != nil {
-		return c.ImageName
+		if c.ImageTag == "" {
+			return c.ImageName
+		}
+		return c.ImageName + ":" + c.ImageTag
 	}
 	return ""
 }

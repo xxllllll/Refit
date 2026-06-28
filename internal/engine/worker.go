@@ -104,6 +104,12 @@ type Worker interface {
 	Update(ctx context.Context, name string) (UpdateResult, error)
 }
 
+// InventoryDetector is an optional Worker capability for local workers that can
+// reuse one heavy Docker inventory read for both UI views and digest detection.
+type InventoryDetector interface {
+	ListAndDetect(ctx context.Context, names []string) ([]ContainerView, []DetectResult, error)
+}
+
 // CredentialSink is an optional Worker capability: accept a registry-auth map
 // (registry host -> base64(JSON{username,password})) for private-registry
 // digest comparison and pulls (P4). Workers without private-registry support

@@ -133,9 +133,12 @@ type ContainerCache struct {
 	ImageName       string
 	ImageTag        string
 	CurrentDigest   string
+	Running         bool
 	UpdateAvailable bool
 	Status          string // up_to_date|update_available|updating|failed|pending_approval
 	LabelEnabled    bool
+	ComposeProject  string
+	ComposeService  string
 	LastCheckedAt   time.Time
 	UpdatedAt       time.Time
 }

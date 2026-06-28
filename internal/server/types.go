@@ -23,6 +23,29 @@ type ContainerDTO struct {
 	ComposeService string `json:"composeService,omitempty"`
 }
 
+// ContainersResponse is the JSON shape returned by GET /api/containers. The
+// container rows are snapshot-first; metadata tells the UI whether a background
+// refresh is in progress or whether the snapshot is stale.
+type ContainersResponse struct {
+	Containers    []ContainerDTO   `json:"containers"`
+	HostID        uint             `json:"hostId"`
+	LastDetection *DetectionRunDTO `json:"lastDetection,omitempty"`
+	SnapshotAt    *time.Time       `json:"snapshotAt,omitempty"`
+	Refreshing    bool             `json:"refreshing"`
+	Stale         bool             `json:"stale"`
+	HostErrors    map[uint]string  `json:"hostErrors,omitempty"`
+}
+
+// DetectionRunDTO mirrors store.DetectionRun without leaking store package
+// types into the frontend contract.
+type DetectionRunDTO struct {
+	ID         uint      `json:"ID"`
+	StartedAt  time.Time `json:"StartedAt"`
+	FinishedAt time.Time `json:"FinishedAt"`
+	Checked    int       `json:"Checked"`
+	Found      int       `json:"Found"`
+}
+
 // DetectSummary is returned by a detection pass.
 type DetectSummary struct {
 	Checked     int       `json:"checked"`

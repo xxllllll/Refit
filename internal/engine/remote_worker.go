@@ -21,6 +21,12 @@ type remoteWorker struct {
 	http    *http.Client
 }
 
+const (
+	remoteListTimeout        = 10 * time.Second
+	remoteDetectTimeout      = 60 * time.Second
+	remoteShortActionTimeout = 10 * time.Second
+)
+
 // NewRemoteWorker builds a Worker that talks to the agent at baseURL using the
 // given bearer token. Returns the concrete type so callers can use the optional
 // Ping/HealthChecker/Rollbacker capabilities directly.
@@ -43,13 +49,13 @@ var (
 
 func (w *remoteWorker) List(ctx context.Context) ([]ContainerView, error) {
 	var out []ContainerView
-	err := w.call(ctx, http.MethodGet, "/agent/v1/list", nil, &out)
+	err := w.callWithTimeout(ctx, remoteListTimeout, http.MethodGet, "/agent/v1/list", nil, &out)
 	return out, err
 }
 
 func (w *remoteWorker) Detect(ctx context.Context, names []string) ([]DetectResult, error) {
 	var out []DetectResult
-	err := w.call(ctx, http.MethodPost, "/agent/v1/detect", map[string]any{"names": names}, &out)
+	err := w.callWithTimeout(ctx, remoteDetectTimeout, http.MethodPost, "/agent/v1/detect", map[string]any{"names": names}, &out)
 	return out, err
 }
 
@@ -66,7 +72,7 @@ func (w *remoteWorker) Health(ctx context.Context, name string) (Health, error) 
 	var out struct {
 		Status string `json:"status"`
 	}
-	if err := w.call(ctx, http.MethodPost, "/agent/v1/health", map[string]any{"name": name}, &out); err != nil {
+	if err := w.callWithTimeout(ctx, remoteShortActionTimeout, http.MethodPost, "/agent/v1/health", map[string]any{"name": name}, &out); err != nil {
 		return HealthUnknown, err
 	}
 	return Health(out.Status), nil
@@ -103,8 +109,21 @@ func (w *remoteWorker) Ping(ctx context.Context) (string, error) {
 	var out struct {
 		Version string `json:"version"`
 	}
-	err := w.call(ctx, http.MethodGet, "/agent/v1/ping", nil, &out)
+	err := w.callWithTimeout(ctx, remoteShortActionTimeout, http.MethodGet, "/agent/v1/ping", nil, &out)
 	return out.Version, err
+}
+
+func (w *remoteWorker) callWithTimeout(
+	ctx context.Context,
+	timeout time.Duration,
+	method string,
+	path string,
+	body any,
+	out any,
+) error {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return w.call(cctx, method, path, body, out)
 }
 
 // call performs an authenticated JSON request to the agent and decodes the

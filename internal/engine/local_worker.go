@@ -22,6 +22,16 @@ import (
 // stopTimeout is the grace period given to a container to stop before the
 // engine force-removes it. Must be > 0 (see Update for why).
 const stopTimeout = 10 * time.Second
+const detectConcurrency = 6
+const digestCheckCacheTTL = 5 * time.Minute
+
+type digestCheckResult struct {
+	updateAvailable bool
+	err             string
+	expiresAt       time.Time
+}
+
+var digestCheckCache sync.Map
 
 // localWorker is the Worker bound to the Docker host the control plane (or an
 // agent) runs on (via the mounted docker.sock). It also implements the optional
@@ -53,11 +63,7 @@ func (w *localWorker) List(_ context.Context) ([]ContainerView, error) {
 	if err != nil {
 		return nil, err
 	}
-	views := make([]ContainerView, 0, len(containers))
-	for _, c := range containers {
-		views = append(views, toView(c))
-	}
-	return views, nil
+	return viewsFromContainers(containers), nil
 }
 
 // Detect checks the given containers (all when names is empty) against their
@@ -67,17 +73,64 @@ func (w *localWorker) Detect(_ context.Context, names []string) ([]DetectResult,
 	if err != nil {
 		return nil, err
 	}
-	results := make([]DetectResult, 0, len(containers))
-	for _, c := range containers {
-		results = append(results, w.detectOne(c))
+	return w.detectContainers(containers), nil
+}
+
+// ListAndDetect reuses one heavy Docker inventory read for both ContainerView
+// rendering and no-pull digest detection.
+func (w *localWorker) ListAndDetect(_ context.Context, names []string) ([]ContainerView, []DetectResult, error) {
+	containers, err := w.client.ListContainers(filterFor(names))
+	if err != nil {
+		return nil, nil, err
 	}
-	return results, nil
+	return viewsFromContainers(containers), w.detectContainers(containers), nil
+}
+
+func viewsFromContainers(containers []wt.Container) []ContainerView {
+	views := make([]ContainerView, 0, len(containers))
+	for _, c := range containers {
+		views = append(views, toView(c))
+	}
+	return views
+}
+
+func (w *localWorker) detectContainers(containers []wt.Container) []DetectResult {
+	if len(containers) == 0 {
+		return nil
+	}
+	workers := detectConcurrency
+	if len(containers) < workers {
+		workers = len(containers)
+	}
+	type job struct {
+		index     int
+		container wt.Container
+	}
+	jobs := make(chan job)
+	results := make([]DetectResult, len(containers))
+	var wg sync.WaitGroup
+	passCache := newDigestPassCache()
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				results[j.index] = w.detectOne(j.container, passCache)
+			}
+		}()
+	}
+	for i, c := range containers {
+		jobs <- job{index: i, container: c}
+	}
+	close(jobs)
+	wg.Wait()
+	return results
 }
 
 // detectOne runs the no-pull digest comparison for a single container.
 // CompareDigest returns matched=true when the local digest equals the remote,
 // i.e. already up to date; so "update available" is the negation.
-func (w *localWorker) detectOne(c wt.Container) DetectResult {
+func (w *localWorker) detectOne(c wt.Container, passCache *digestPassCache) DetectResult {
 	res := DetectResult{
 		Name:          strings.TrimPrefix(c.Name(), "/"),
 		ImageName:     c.ImageName(),
@@ -99,13 +152,23 @@ func (w *localWorker) detectOne(c wt.Container) DetectResult {
 			auth = nativeAuth
 		}
 	}
-	matched, err := digest.CompareDigest(c, auth)
-	if err != nil {
-		res.Error = err.Error()
-		return res
+	key := digestCacheKey(c.ImageName(), res.CurrentDigest, auth)
+	if cached, ok := passCache.Get(key); ok {
+		return applyDigestResult(res, cached)
 	}
-	res.UpdateAvailable = !matched
-	return res
+	cached := passCache.Do(key, func() digestCheckResult {
+		if cached, ok := getCachedDigestCheck(key); ok {
+			return cached
+		}
+		matched, err := digest.CompareDigest(c, auth)
+		if err != nil {
+			return digestCheckResult{err: err.Error()}
+		}
+		result := digestCheckResult{updateAvailable: !matched}
+		setCachedDigestCheck(key, result)
+		return result
+	})
+	return applyDigestResult(res, cached)
 }
 
 // authFor returns the base64(JSON{username,password}) registry auth for an
@@ -160,6 +223,94 @@ func selectAuth(creds map[string]string, imageName string) string {
 		return ""
 	}
 	return creds[scope]
+}
+
+type digestPassCache struct {
+	mu     sync.Mutex
+	values map[string]digestCheckResult
+	calls  map[string]*digestPassCall
+}
+
+type digestPassCall struct {
+	done  chan struct{}
+	value digestCheckResult
+}
+
+func newDigestPassCache() *digestPassCache {
+	return &digestPassCache{
+		values: map[string]digestCheckResult{},
+		calls:  map[string]*digestPassCall{},
+	}
+}
+
+func (c *digestPassCache) Get(key string) (digestCheckResult, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.values[key]
+	return v, ok
+}
+
+func (c *digestPassCache) Set(key string, value digestCheckResult) {
+	c.mu.Lock()
+	c.values[key] = value
+	c.mu.Unlock()
+}
+
+func (c *digestPassCache) Do(key string, fn func() digestCheckResult) digestCheckResult {
+	c.mu.Lock()
+	if v, ok := c.values[key]; ok {
+		c.mu.Unlock()
+		return v
+	}
+	if call, ok := c.calls[key]; ok {
+		c.mu.Unlock()
+		<-call.done
+		return call.value
+	}
+	call := &digestPassCall{done: make(chan struct{})}
+	c.calls[key] = call
+	c.mu.Unlock()
+
+	value := fn()
+
+	c.mu.Lock()
+	call.value = value
+	c.values[key] = value
+	delete(c.calls, key)
+	close(call.done)
+	c.mu.Unlock()
+	return value
+}
+
+func digestCacheKey(imageName, currentDigest, auth string) string {
+	return imageName + "\x00" + currentDigest + "\x00" + auth
+}
+
+func getCachedDigestCheck(key string) (digestCheckResult, bool) {
+	raw, ok := digestCheckCache.Load(key)
+	if !ok {
+		return digestCheckResult{}, false
+	}
+	v, ok := raw.(digestCheckResult)
+	if !ok || time.Now().After(v.expiresAt) {
+		digestCheckCache.Delete(key)
+		return digestCheckResult{}, false
+	}
+	return v, true
+}
+
+func setCachedDigestCheck(key string, value digestCheckResult) {
+	value.expiresAt = time.Now().Add(digestCheckCacheTTL)
+	digestCheckCache.Store(key, value)
+}
+
+func applyDigestResult(res DetectResult, cached digestCheckResult) DetectResult {
+	if cached.err != "" {
+		res.Error = cached.err
+		return res
+	}
+	res.UpdateAvailable = cached.updateAvailable
+	return res
 }
 
 // MatchingCredentialScope returns the most specific stored credential scope

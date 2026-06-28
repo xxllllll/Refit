@@ -100,6 +100,10 @@ export interface ContainersResponse {
   containers: Container[];
   hostId: number;
   lastDetection?: DetectionRun;
+  snapshotAt?: string;
+  refreshing: boolean;
+  stale: boolean;
+  hostErrors?: Record<string, string>;
 }
 
 export interface DetectSummary {
@@ -297,6 +301,11 @@ export const api = {
     req<ContainersResponse>(
       "GET",
       hostId === ALL_HOSTS_ID ? "/api/containers?hostId=0" : withHost("/api/containers", hostId),
+    ),
+  refreshContainers: (hostId?: number) =>
+    req<{ hostId: number; refreshing: boolean; started: boolean }>(
+      "POST",
+      hostId === ALL_HOSTS_ID ? "/api/containers/refresh?hostId=0" : withHost("/api/containers/refresh", hostId),
     ),
   detect: (hostId?: number) => req<DetectSummary>("POST", withExplicitHost("/api/detect", hostId)),
   updateContainer: (name: string, hostId?: number) =>

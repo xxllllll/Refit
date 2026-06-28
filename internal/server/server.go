@@ -120,6 +120,7 @@ func (s *Server) Router() http.Handler {
 
 			// Containers (host-scoped via ?host= query, default local).
 			p.Get("/containers", s.handleListContainers)
+			p.Post("/containers/refresh", s.handleRefreshContainers)
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/update-all", s.handleUpdateAll)
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/update-stack", s.handleUpdateStack)
 			p.With(s.requireRole(store.RoleOperator)).Post("/containers/{name}/update", s.handleUpdateContainer)

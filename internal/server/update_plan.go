@@ -53,17 +53,13 @@ func (o *Orchestrator) planHost(
 	if !ok {
 		return nil, fmt.Errorf("host %d not connected", hostID)
 	}
-	views, err := w.List(ctx)
+	views, results, err := listAndDetect(ctx, w, names)
 	if err != nil {
 		return nil, err
 	}
 	viewByName := make(map[string]engine.ContainerView, len(views))
 	for _, v := range views {
 		viewByName[v.Name] = v
-	}
-	results, err := w.Detect(ctx, names)
-	if err != nil {
-		return nil, err
 	}
 
 	windowOpen := maintenanceWindowOpen(pol.windows, time.Now())
