@@ -100,6 +100,74 @@ Then in the control plane UI, go to **Hosts → Add host**, enter the agent's UR
 Agents use a **push model**: only the control plane initiates connections. The agent never calls
 home, never schedules, never pulls on its own, and has no database or UI.
 
+## Private images and host Docker credentials
+
+DockerDog runs inside a container, so it can only read Docker login configuration
+that is visible inside that container. A successful `docker pull ghcr.io/...` on
+the host does not automatically make the same credentials available to the
+DockerDog server or agent container. When you do not save registry credentials
+in the UI **Credentials** page, mount each Docker host's own Docker config into
+the matching DockerDog container.
+
+Recommended setup for the local host and every agent host: create a dedicated
+inline-auth Docker config file on that host:
+
+```bash
+mkdir -p /opt/dockerdog
+docker --config /opt/dockerdog login ghcr.io
+cp /opt/dockerdog/config.json /opt/dockerdog/docker-config.json
+chmod 600 /opt/dockerdog/docker-config.json
+```
+
+Then add this to the control-plane container:
+
+```yaml
+environment:
+  DOCKER_CONFIG: "/"
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - /opt/dockerdog/docker-config.json:/config.json:ro
+  - dockerdog-data:/data
+```
+
+And add this to every agent container:
+
+```yaml
+environment:
+  DOCKERDOG_MODE: agent
+  DOCKERDOG_AGENT_TOKEN: "a-shared-secret-token"
+  DOCKERDOG_ADDR: ":8091"
+  DOCKER_CONFIG: "/"
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - /opt/dockerdog/docker-config.json:/config.json:ro
+```
+
+Verify that the file is visible inside the container:
+
+```bash
+docker exec dockerdog sh -lc 'ls -l /config.json && cat /config.json'
+docker exec dockerdog-agent sh -lc 'ls -l /config.json && cat /config.json'
+```
+
+A usable file usually contains:
+
+```json
+{
+  "auths": {
+    "ghcr.io": {
+      "auth": "..."
+    }
+  }
+}
+```
+
+A config containing only `credsStore` or `credHelpers` is usually not enough,
+because the real token lives in a host-side Docker Desktop / Keychain / pass /
+secretservice helper that may not exist inside the container. Credentials saved
+in DockerDog's UI do not depend on host helpers; the control plane uses them for
+the local host and forwards them to agents for remote detection and updates.
+
 ## Configuration (environment variables)
 
 ### Control plane (`DOCKERDOG_MODE=server`, the default)

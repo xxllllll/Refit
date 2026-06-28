@@ -88,6 +88,70 @@ services:
 
 agent 采用**推模型**:只有控制平面主动发起连接,agent 自身不会回连、不调度、不主动拉取,也没有数据库和 UI。
 
+## 私有镜像的本机 Docker 登录凭据
+
+DockerDog 运行在容器中时,只能读取容器内可见的 Docker 登录配置。宿主机上
+`docker pull ghcr.io/...` 成功,不代表 DockerDog 或 agent 容器自动拥有同一份
+凭据。若不在前端 **Credentials** 页面保存 registry 凭据,请把每台 Docker 主机
+自己的 Docker config 挂载进对应的 DockerDog 容器。
+
+推荐在 local 主机和每台 agent 主机都使用独立的 inline auth 配置文件:
+
+```bash
+mkdir -p /opt/dockerdog
+docker --config /opt/dockerdog login ghcr.io
+cp /opt/dockerdog/config.json /opt/dockerdog/docker-config.json
+chmod 600 /opt/dockerdog/docker-config.json
+```
+
+然后给控制平面容器增加:
+
+```yaml
+environment:
+  DOCKER_CONFIG: "/"
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - /opt/dockerdog/docker-config.json:/config.json:ro
+  - dockerdog-data:/data
+```
+
+给每个 agent 容器增加:
+
+```yaml
+environment:
+  DOCKERDOG_MODE: agent
+  DOCKERDOG_AGENT_TOKEN: "一段共享密钥 token"
+  DOCKERDOG_ADDR: ":8091"
+  DOCKER_CONFIG: "/"
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - /opt/dockerdog/docker-config.json:/config.json:ro
+```
+
+容器内必须能读到凭据:
+
+```bash
+docker exec dockerdog sh -lc 'ls -l /config.json && cat /config.json'
+docker exec dockerdog-agent sh -lc 'ls -l /config.json && cat /config.json'
+```
+
+有效文件通常包含:
+
+```json
+{
+  "auths": {
+    "ghcr.io": {
+      "auth": "..."
+    }
+  }
+}
+```
+
+只有 `credsStore` 或 `credHelpers` 的配置通常不够,因为真实 token 在宿主机的
+Docker Desktop / Keychain / pass / secretservice helper 中,容器内未必有同样的
+helper。前端 **Credentials** 页面保存的凭据不依赖宿主机 helper,会被控制平面
+用于 local 主机,并下发给 agent 用于远程主机检测和更新。
+
 ## 配置(环境变量)
 
 ### 控制平面(`DOCKERDOG_MODE=server`,默认)
