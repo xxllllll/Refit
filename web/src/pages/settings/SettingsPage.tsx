@@ -46,12 +46,7 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-[20px] font-bold tracking-tight text-foreground">设置中心</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          极简自用配置：巡检调度、跨午夜维护窗口、私有仓库加密凭据、通知渠道与访问口令
-        </p>
-      </div>
+      <h1 className="text-[20px] font-bold tracking-tight text-foreground">设置中心</h1>
 
       {/* 4 个清晰 Tab + 底部 2px 炭黑磁吸滑线 */}
       <div

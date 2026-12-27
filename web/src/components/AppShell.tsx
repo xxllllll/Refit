@@ -74,7 +74,7 @@ export function AppShell({
       {/* 桌面端左侧 224px #FAFAFA 固定瑞士侧边栏 */}
       <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r border-border bg-surface-alt md:flex">
         <div className="px-4 pb-4 pt-5">
-          <BrandWordmark subtitle="v1.1 · 精密控制面" />
+          <BrandWordmark subtitle="v1.1" />
         </div>
 
         <div className="mx-3 border-t border-border" />
@@ -219,7 +219,7 @@ export function AppShell({
       {/* 右侧纯白主画布（移动端含精简顶栏与底部 4-Tab 磁吸导航） */}
       <div className="flex min-w-0 flex-1 flex-col bg-background">
         <header className="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-border bg-surface/95 px-4 backdrop-blur-xs md:hidden">
-          <BrandWordmark subtitle="" />
+          <BrandWordmark />
           <div className="flex items-center gap-2">
             <RadarPing
               tone={

@@ -65,10 +65,7 @@ export function AddHostDialog({ open, onOpenChange }: AddHostDialogProps) {
           <form onSubmit={handleSubmit}>
             <DialogHeader>
               <DialogTitle>新增远程 Agent 节点</DialogTitle>
-              <DialogDescription>
-                创建后将生成一次性连接 Token 与 docker-compose.yml，远程 Agent 通过 WebSocket
-                主动反连控制平面，无需开放任何入站端口。
-              </DialogDescription>
+              <DialogDescription>创建后生成一次性 Token 与 Compose 配置。</DialogDescription>
             </DialogHeader>
 
             <div className="space-y-1.5">

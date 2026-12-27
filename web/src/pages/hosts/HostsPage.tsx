@@ -86,11 +86,10 @@ export function HostsPage() {
         <div>
           <h1 className="text-[20px] font-bold tracking-tight text-foreground">节点管理</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Agent 通过出站 WebSocket 主动反连控制平面，无需开放入站端口（当前在线{" "}
+            在线{" "}
             <span className="font-mono tabular-nums text-foreground">
               {onlineCount}/{hosts.length}
             </span>
-            ）
           </p>
         </div>
 

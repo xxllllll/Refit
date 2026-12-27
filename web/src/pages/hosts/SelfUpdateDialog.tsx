@@ -62,10 +62,9 @@ export function SelfUpdateDialog({ host, onClose }: SelfUpdateDialogProps) {
       <DialogContent className="max-w-md">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>远程 Agent 安全自更新</DialogTitle>
+            <DialogTitle>Agent 自更新</DialogTitle>
             <DialogDescription>
-              将在节点「{displayHost?.name}」上拉起临时 self-update-helper 接力替换 Agent
-              容器，升级期间短暂断连并在健康就绪后自动重连。
+              升级期间节点「{displayHost?.name}」会短暂断连，完成后自动重连。
             </DialogDescription>
           </DialogHeader>
 

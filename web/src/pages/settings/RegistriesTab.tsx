@@ -150,12 +150,7 @@ export function RegistriesTab() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-surface p-3.5">
-        <div>
-          <h2 className="text-sm font-semibold text-foreground">私有镜像仓库凭据</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            凭据在服务端使用主密钥 AEAD 加密落盘，仅在巡检或拉取对应仓库镜像时按需单次下发给节点。
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold text-foreground">私有镜像仓库凭据</h2>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button

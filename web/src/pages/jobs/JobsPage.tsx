@@ -66,12 +66,7 @@ export function JobsPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-bold tracking-tight text-foreground">任务与历史</h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            统一追踪检测、零损更新、自动回滚与节点自更新的结构化步骤流
-          </p>
-        </div>
+        <h1 className="text-[20px] font-bold tracking-tight text-foreground">任务与历史</h1>
         <Button
           variant="outline"
           size="sm"
@@ -111,9 +106,6 @@ export function JobsPage() {
                 <RadarPing tone="running" />
                 <span>正在执行 ({activeJobs.length})</span>
               </div>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                WebSocket 实时流式推送
-              </span>
             </div>
 
             <div className="divide-y divide-border p-3.5">

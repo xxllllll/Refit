@@ -80,9 +80,7 @@ export function NotificationsTab({ settings }: { settings: SettingsPayload }) {
           <Bell className="mt-0.5 h-4 w-4 text-primary" aria-hidden="true" />
           <div>
             <h2 className="text-sm font-semibold text-foreground">启用事件通知推送</h2>
-            <p className="text-xs text-muted-foreground">
-              发现可更新镜像、容器更新完成或触发故障回滚时，自动推送摘要到已配置渠道。
-            </p>
+            <p className="text-xs text-muted-foreground">发现更新、更新完成或回滚时推送。</p>
           </div>
         </div>
         <Switch aria-label="启用通知推送" checked={enabled} onCheckedChange={setEnabled} />

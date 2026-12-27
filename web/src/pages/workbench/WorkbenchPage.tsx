@@ -123,7 +123,7 @@ export function WorkbenchPage() {
     setUpdatingContainerKeys((prev) => new Set(prev).add(key));
     try {
       const res = await api.updateContainer(container.hostId, container.name);
-      toast.success(`已提交 ${container.name} 零损更新任务`, {
+      toast.success(`已提交 ${container.name} 更新任务`, {
         description: res.jobId ? `任务 ID：${res.jobId}` : undefined,
       });
       setDrawerKey({ hostId: container.hostId, name: container.name, jobId: res.jobId });
@@ -214,11 +214,10 @@ export function WorkbenchPage() {
                 : undefined
             }
           >
-            最近全集群巡检：
+            最近巡检：
             <span className="font-mono tabular-nums text-foreground">
               {formatRelativeTime(overviewQuery.data?.lastDetectAt)}
             </span>
-            {" · 仅比对 OCI 摘要，零带宽拉取"}
           </p>
         </div>
 

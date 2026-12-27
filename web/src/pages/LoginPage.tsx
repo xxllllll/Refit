@@ -79,7 +79,7 @@ export function LoginPage() {
         className="w-full max-w-[380px] overflow-hidden rounded-lg border border-border bg-surface shadow-float"
       >
         <div className="border-b border-border bg-surface-alt/70 px-6 py-5">
-          <BrandWordmark subtitle="容器整修与镜像更新控制平面" />
+          <BrandWordmark />
         </div>
 
         <div className="p-6">
@@ -170,10 +170,6 @@ export function LoginPage() {
                   {submitting ? "正在验证..." : "进入控制台"}
                 </Button>
               </form>
-
-              <p className="mt-5 border-t border-border pt-4 text-center text-[11px] text-subtle-foreground">
-                若已启用反向代理前置鉴权，通过网关访问时将自动免密放行。
-              </p>
             </>
           )}
         </div>

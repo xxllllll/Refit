@@ -132,9 +132,7 @@ export function ScheduleTab({ settings }: { settings: SettingsPayload }) {
       {/* 巡检调度 */}
       <section className="rounded-lg border border-border bg-surface p-4">
         <h2 className="text-sm font-semibold text-foreground">定时巡检策略</h2>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          支持标准 Cron 表达式或固定秒级轮询；若填写了 Cron 表达式，将优先按 Cron 调度。
-        </p>
+        <p className="mt-0.5 text-xs text-muted-foreground">填写 Cron 时优先按 Cron 调度。</p>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -174,9 +172,9 @@ export function ScheduleTab({ settings }: { settings: SettingsPayload }) {
         <div className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-medium text-foreground">启用零损健康检查与自动回滚</div>
+              <div className="text-xs font-medium text-foreground">启用健康检查与自动回滚</div>
               <p className="text-[11px] text-muted-foreground">
-                更新容器时保留旧容器直至新容器通过健康检查，超时或异常将自动回滚恢复旧容器。
+                新容器健康通过后再移除旧容器，超时或异常自动回滚。
               </p>
             </div>
             <Switch
@@ -204,12 +202,7 @@ export function ScheduleTab({ settings }: { settings: SettingsPayload }) {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-            <div>
-              <div className="text-xs font-medium text-foreground">更新成功后自动清理旧镜像</div>
-              <p className="text-[11px] text-muted-foreground">
-                确认新容器稳定运行后移除被替换的悬空旧镜像，节省宿主机磁盘空间。
-              </p>
-            </div>
+            <div className="text-xs font-medium text-foreground">更新成功后自动清理旧镜像</div>
             <Switch
               aria-label="自动清理旧镜像"
               checked={cleanupOldImages}
@@ -225,7 +218,7 @@ export function ScheduleTab({ settings }: { settings: SettingsPayload }) {
           <div>
             <h2 className="text-sm font-semibold text-foreground">自动更新维护窗口</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              仅在窗口内允许执行「自动更新」策略容器；留空表示全天候允许。支持跨午夜时段（如 23:00 → 05:00）。
+              仅在窗口内自动更新，留空不限时，支持跨午夜（如 23:00 → 05:00）。
             </p>
           </div>
           <Button type="button" variant="outline" size="xs" onClick={handleAddWindow}>

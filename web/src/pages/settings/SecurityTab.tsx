@@ -48,14 +48,7 @@ export function SecurityTab() {
     <div className="space-y-4">
       <section className="rounded-lg border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">当前认证模式</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {authMode === "forward_auth"
-                ? "当前已启用反向代理前置鉴权（Forward Auth），控制台免密放行由外部网关保障访问控制。"
-                : "当前采用单管理员口令认证，口令通过 Argon2 哈希存储，会话使用 HttpOnly Cookie。"}
-            </p>
-          </div>
+          <h2 className="text-sm font-semibold text-foreground">当前认证模式</h2>
           <Badge tone={authMode === "forward_auth" ? "ok" : "primary"}>
             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
             {authMode === "forward_auth" ? "前置鉴权模式" : "单口令认证模式"}
@@ -68,12 +61,7 @@ export function SecurityTab() {
           onSubmit={handleSubmit}
           className="max-w-md space-y-4 rounded-lg border border-border bg-surface p-4"
         >
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">修改管理员口令</h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              建议使用 12 位以上字母、数字与符号组合的强口令。
-            </p>
-          </div>
+          <h3 className="text-sm font-semibold text-foreground">修改管理员口令</h3>
 
           <div className="space-y-3">
             <div className="space-y-1.5">

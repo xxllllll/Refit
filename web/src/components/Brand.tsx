@@ -17,7 +17,7 @@ export function BrandMark({ className }: { className?: string }) {
   );
 }
 
-export function BrandWordmark({ subtitle = "容器控制平面" }: { subtitle?: string }) {
+export function BrandWordmark({ subtitle }: { subtitle?: string }) {
   return (
     <div className="flex items-center gap-2.5">
       <BrandMark />
