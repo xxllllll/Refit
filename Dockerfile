@@ -16,6 +16,7 @@ RUN pnpm build
 
 # ---- Stage 2: build the Rust binary ----
 FROM rust:1.92-alpine AS build
+ARG TARGETARCH
 WORKDIR /src
 # musl-dev & gcc are required for compiling bundled libsqlite3-sys;
 # all TLS uses pure-Rust rustls so no OpenSSL headers are needed.
@@ -31,7 +32,10 @@ COPY crates/server/Cargo.toml crates/server/Cargo.toml
 COPY crates ./crates
 COPY --from=web /web/dist ./web/dist
 
-RUN if [ -f Cargo.lock ]; then \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target,id=refit-target-${TARGETARCH} \
+    if [ -f Cargo.lock ]; then \
         cargo build --release --locked --bin refit; \
     else \
         cargo build --release --bin refit; \
