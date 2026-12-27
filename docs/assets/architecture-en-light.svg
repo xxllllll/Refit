@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="548" viewBox="0 0 960 548" fill="none" role="img" aria-label="Refit Architecture">
+  <defs>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#334155"/>
+    </marker>
+  </defs>
+
+  <rect x="0.75" y="0.75" width="958.5" height="546.5" rx="14" fill="#FFFFFF" stroke="#D8DEE6" stroke-width="1.2"/>
+
+  <!-- ZONE 1: Clients & Alerts -->
+  <rect x="24" y="20" width="912" height="92" rx="10" fill="#F8FAFC" stroke="#DDE5EE" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="40" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" fill="#525252" letter-spacing="1">CLIENTS · AUTH · NOTIFICATIONS</text>
+
+  <rect x="40" y="48" width="280" height="52" rx="8" fill="#FFFFFF" stroke="#D4D4D4" stroke-width="1.2"/>
+  <circle cx="56" cy="66" r="4" fill="#2563EB"/>
+  <text x="68" y="70" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Swiss Light Web Console</text>
+  <text x="52" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">React 19 · TanStack Query · /api/ws</text>
+
+  <rect x="340" y="48" width="280" height="52" rx="8" fill="#FFFFFF" stroke="#D4D4D4" stroke-width="1.2"/>
+  <circle cx="356" cy="66" r="4" fill="#171717"/>
+  <text x="368" y="70" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Single-Owner Auth Gate</text>
+  <text x="352" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">Argon2id Cookie · ForwardAuth · Rate Limit</text>
+
+  <rect x="640" y="48" width="280" height="52" rx="8" fill="#FFFFFF" stroke="#D4D4D4" stroke-width="1.2"/>
+  <circle cx="656" cy="66" r="4" fill="#D97706"/>
+  <text x="668" y="70" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Alert &amp; Webhook Channels</text>
+  <text x="652" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">Telegram · Bark · HMAC-SHA256 Webhook</text>
+
+  <!-- ZONE 2: Refit Server -->
+  <rect x="24" y="152" width="912" height="206" rx="12" fill="#F4F8FF" stroke="#C5DAFA" stroke-width="1.2"/>
+  <rect x="38" y="143" width="356" height="18" rx="4" fill="#F4F8FF" stroke="#C5DAFA" stroke-width="1"/>
+  <text x="216" y="155.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" fill="#1D4ED8" letter-spacing="0.8">REFIT CONTROL PLANE · SINGLE STATIC BINARY (refit server)</text>
+
+  <!-- Arrows Top <-> Middle -->
+  <path d="M 180 100 L 180 176" stroke="#2563EB" stroke-width="1.6" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+  <path d="M 480 100 L 480 176" stroke="#334155" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <path d="M 780 176 L 780 100" stroke="#D97706" stroke-width="1.6" marker-end="url(#arr-amber)"/>
+
+  <!-- Middle Modules -->
+  <rect x="44" y="176" width="268" height="72" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="58" y="198" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Axum 0.8 API &amp; rust-embed</text>
+  <text x="58" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">REST /api/* · /api/ws · SPA Fallback</text>
+  <text x="58" y="233" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#2563EB">crates/protocol (camelCase + ts-rs)</text>
+
+  <rect x="332" y="176" width="286" height="72" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="346" y="198" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Orchestrator &amp; Scheduler</text>
+  <text x="346" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">Cron + Midnight-Aware Windows</text>
+  <text x="346" y="233" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#059669">Per-Host &amp; Per-Container Lock Tiers</text>
+
+  <rect x="638" y="176" width="278" height="162" rx="8" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.3"/>
+  <text x="652" y="198" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Local Engine (crates/engine)</text>
+  <text x="652" y="218" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">• Bollard Docker Socket Runtime</text>
+  <text x="652" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">• OCI v2 Pull-less HEAD Digest</text>
+  <text x="652" y="254" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#059669">• Zero-Loss Rename + Health Rollback</text>
+  <text x="652" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#2563EB">• Self-Update Sidecar Helper</text>
+  <text x="652" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#737373">Implements HostExecutor trait</text>
+  <text x="652" y="311" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#737373">Reused verbatim inside refit agent</text>
+
+  <rect x="44" y="264" width="268" height="74" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="58" y="286" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Crypto &amp; Store Repository</text>
+  <text x="58" y="304" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">BEGIN IMMEDIATE Write Txns</text>
+  <text x="58" y="321" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">ChaCha20-Poly1305 · SHA-256 Token</text>
+
+  <rect x="332" y="264" width="286" height="74" rx="8" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.3"/>
+  <text x="346" y="286" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Agent WebSocket Hub</text>
+  <text x="346" y="304" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#2563EB">RemoteExecutor · /api/agent/ws</text>
+  <text x="346" y="321" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">30s Heartbeat · Streaming Job Steps</text>
+
+  <!-- ZONE 3: Persistence, Remote Agents & Registries -->
+  <rect x="24" y="408" width="912" height="118" rx="10" fill="#F8FAFC" stroke="#DDE5EE" stroke-width="1" stroke-dasharray="4 4"/>
+  <rect x="38" y="399" width="320" height="18" rx="4" fill="#F8FAFC" stroke="#DDE5EE" stroke-width="1"/>
+  <text x="198" y="411.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" fill="#525252" letter-spacing="0.8">STORAGE · REMOTE AGENTS · OCI REGISTRIES</text>
+
+  <!-- Arrows Middle <-> Bottom -->
+  <path d="M 178 338 L 178 430" stroke="#334155" stroke-width="1.6" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+  <path d="M 475 430 L 475 338" stroke="#2563EB" stroke-width="1.8" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+  <text x="486" y="387" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" fill="#1D4ED8">Outbound ws(s) + ephemeral auth</text>
+  <path d="M 777 338 L 777 430" stroke="#059669" stroke-width="1.6" marker-start="url(#arr-green)" marker-end="url(#arr-green)"/>
+
+  <!-- Bottom Cards -->
+  <rect x="40" y="430" width="276" height="80" rx="8" fill="#FFFFFF" stroke="#D4D4D4" stroke-width="1.2"/>
+  <text x="54" y="452" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">SQLite WAL + master.key</text>
+  <text x="54" y="470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">5 tables: hosts, containers, jobs,</text>
+  <text x="54" y="486" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">registries (AEAD), settings</text>
+  <text x="54" y="502" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#737373">/data/master.key (0600 auto-init)</text>
+
+  <rect x="336" y="430" width="288" height="80" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.3"/>
+  <text x="350" y="452" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">Remote Hosts (refit agent)</text>
+  <text x="350" y="470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#2563EB">Zero Inbound Ports · Zero DB</text>
+  <text x="350" y="486" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">Local Docker Socket + Self-Update</text>
+  <text x="350" y="502" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#737373">Credentials live in memory per RPC only</text>
+
+  <rect x="644" y="430" width="276" height="80" rx="8" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.3"/>
+  <text x="658" y="452" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="13" font-weight="700" fill="#171717">OCI Distribution v2 Registries</text>
+  <text x="658" y="470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#059669">Docker Hub · GHCR · Private Scope</text>
+  <text x="658" y="486" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#525252">HEAD Manifest + Bearer/Basic Auth</text>
+  <text x="658" y="502" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#737373">HTTP_PROXY / NO_PROXY aware</text>
+</svg>

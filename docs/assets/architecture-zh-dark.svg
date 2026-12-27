@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="548" viewBox="0 0 960 548" fill="none" role="img" aria-label="Refit 系统架构图">
+  <defs>
+    <marker id="arr-blue-zd" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#60A5FA"/>
+    </marker>
+    <marker id="arr-green-zd" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34D399"/>
+    </marker>
+    <marker id="arr-amber-zd" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#FBBF24"/>
+    </marker>
+    <marker id="arr-slate-zd" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+
+  <rect x="0.75" y="0.75" width="958.5" height="546.5" rx="14" fill="#0B0F19" stroke="#1E293B" stroke-width="1.2"/>
+
+  <!-- ZONE 1 -->
+  <rect x="24" y="20" width="912" height="92" rx="10" fill="#111827" stroke="#243045" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="40" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" fill="#94A3B8" letter-spacing="1">交互入口与告警通道 · CLIENTS &amp; NOTIFICATIONS</text>
+
+  <rect x="40" y="48" width="280" height="52" rx="8" fill="#161E2E" stroke="#2A364B" stroke-width="1.2"/>
+  <circle cx="56" cy="66" r="4" fill="#60A5FA"/>
+  <text x="68" y="70" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">瑞士极简亮色控制台</text>
+  <text x="52" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">React 19 · TanStack Query · /api/ws</text>
+
+  <rect x="340" y="48" width="280" height="52" rx="8" fill="#161E2E" stroke="#2A364B" stroke-width="1.2"/>
+  <circle cx="356" cy="66" r="4" fill="#E2E8F0"/>
+  <text x="368" y="70" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">单主人鉴权与限流</text>
+  <text x="352" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">Argon2id Cookie · ForwardAuth 免登</text>
+
+  <rect x="640" y="48" width="280" height="52" rx="8" fill="#161E2E" stroke="#2A364B" stroke-width="1.2"/>
+  <circle cx="656" cy="66" r="4" fill="#FBBF24"/>
+  <text x="668" y="70" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">中文告警通知通道</text>
+  <text x="652" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">Telegram · Bark · HMAC-SHA256 回调</text>
+
+  <!-- ZONE 2 -->
+  <rect x="24" y="152" width="912" height="206" rx="12" fill="#0F1A2E" stroke="#1E3A5F" stroke-width="1.2"/>
+  <rect x="38" y="143" width="336" height="18" rx="4" fill="#0F1A2E" stroke="#1E3A5F" stroke-width="1"/>
+  <text x="206" y="155.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" fill="#93C5FD" letter-spacing="0.8">REFIT 控制平面 · 单静态二进制 (refit server)</text>
+
+  <path d="M 180 100 L 180 176" stroke="#60A5FA" stroke-width="1.6" marker-start="url(#arr-blue-zd)" marker-end="url(#arr-blue-zd)"/>
+  <path d="M 480 100 L 480 176" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-slate-zd)"/>
+  <path d="M 780 176 L 780 100" stroke="#FBBF24" stroke-width="1.6" marker-end="url(#arr-amber-zd)"/>
+
+  <rect x="44" y="176" width="268" height="72" rx="8" fill="#162033" stroke="#283752" stroke-width="1.2"/>
+  <text x="58" y="198" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Axum 0.8 接口与内嵌 SPA</text>
+  <text x="58" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">REST /api/* · /api/ws · rust-embed</text>
+  <text x="58" y="233" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#60A5FA">crates/protocol 唯一契约真源</text>
+
+  <rect x="332" y="176" width="286" height="72" rx="8" fill="#162033" stroke="#283752" stroke-width="1.2"/>
+  <text x="346" y="198" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">编排器与定时调度器</text>
+  <text x="346" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">Cron 强校验 · 跨午夜维护窗口</text>
+  <text x="346" y="233" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#34D399">按主机 / 容器细粒度并发锁</text>
+
+  <rect x="638" y="176" width="278" height="162" rx="8" fill="#162033" stroke="#2A4674" stroke-width="1.3"/>
+  <text x="652" y="198" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">本机更新引擎 (crates/engine)</text>
+  <text x="652" y="218" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#CBD5E1">• Bollard 原生 Docker Socket 运行时</text>
+  <text x="652" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#CBD5E1">• OCI v2 无拉取 HEAD 摘要比对</text>
+  <text x="652" y="254" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#34D399">• 保留旧容器 + 健康失败亚秒级回滚</text>
+  <text x="652" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#60A5FA">• 一次性旁路容器安全自更新</text>
+  <text x="652" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#94A3B8">统一实现 HostExecutor Trait</text>
+  <text x="652" y="311" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#94A3B8">在 refit agent 中原样复用</text>
+
+  <rect x="44" y="264" width="268" height="74" rx="8" fill="#162033" stroke="#283752" stroke-width="1.2"/>
+  <text x="58" y="286" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">密钥管理与仓储层</text>
+  <text x="58" y="304" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">BEGIN IMMEDIATE 并发写事务</text>
+  <text x="58" y="321" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">ChaCha20-Poly1305 · Token 摘要</text>
+
+  <rect x="332" y="264" width="286" height="74" rx="8" fill="#162033" stroke="#2A4674" stroke-width="1.3"/>
+  <text x="346" y="286" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Agent WebSocket 汇聚中心</text>
+  <text x="346" y="304" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#60A5FA">RemoteExecutor · /api/agent/ws</text>
+  <text x="346" y="321" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">30s 心跳测速 · 实时步骤流回传</text>
+
+  <!-- ZONE 3 -->
+  <rect x="24" y="408" width="912" height="118" rx="10" fill="#111827" stroke="#243045" stroke-width="1" stroke-dasharray="4 4"/>
+  <rect x="38" y="399" width="318" height="18" rx="4" fill="#111827" stroke="#243045" stroke-width="1"/>
+  <text x="197" y="411.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" fill="#94A3B8" letter-spacing="0.8">持久状态 · 远端代理节点 · 上游镜像仓库</text>
+
+  <path d="M 178 338 L 178 430" stroke="#94A3B8" stroke-width="1.6" marker-start="url(#arr-slate-zd)" marker-end="url(#arr-slate-zd)"/>
+  <path d="M 475 430 L 475 338" stroke="#60A5FA" stroke-width="1.8" marker-start="url(#arr-blue-zd)" marker-end="url(#arr-blue-zd)"/>
+  <text x="486" y="387" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" fill="#93C5FD">出站主动反连 + 按需单次内存凭据</text>
+  <path d="M 777 338 L 777 430" stroke="#34D399" stroke-width="1.6" marker-start="url(#arr-green-zd)" marker-end="url(#arr-green-zd)"/>
+
+  <rect x="40" y="430" width="276" height="80" rx="8" fill="#161E2E" stroke="#2A364B" stroke-width="1.2"/>
+  <text x="54" y="452" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">SQLite WAL + master.key</text>
+  <text x="54" y="470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">5 张核心表：hosts / containers /</text>
+  <text x="54" y="486" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">jobs / registries(AEAD) / settings</text>
+  <text x="54" y="502" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#64748B">/data/master.key (0600 自动生成)</text>
+
+  <rect x="336" y="430" width="288" height="80" rx="8" fill="#161E2E" stroke="#2B4C7E" stroke-width="1.3"/>
+  <text x="350" y="452" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">远端宿主机 (refit agent)</text>
+  <text x="350" y="470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#60A5FA">零入站端口 · 无数据库 · NAT 友好</text>
+  <text x="350" y="486" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">直连本机 Socket + 旁路自更新助手</text>
+  <text x="350" y="502" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#64748B">私有凭据仅驻留单次 RPC 内存，用完即焚</text>
+
+  <rect x="644" y="430" width="276" height="80" rx="8" fill="#161E2E" stroke="#1E5245" stroke-width="1.3"/>
+  <text x="658" y="452" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">OCI Distribution v2 仓库</text>
+  <text x="658" y="470" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#34D399">Docker Hub · GHCR · 私有域名前缀</text>
+  <text x="658" y="486" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#94A3B8">HEAD Manifest + Bearer/Basic 质询</text>
+  <text x="658" y="502" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#64748B">原生支持 HTTP_PROXY / NO_PROXY</text>
+</svg>
