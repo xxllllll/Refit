@@ -74,7 +74,7 @@ export function AppShell({
       {/* 桌面端左侧 224px #FAFAFA 固定瑞士侧边栏 */}
       <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r border-border bg-surface-alt md:flex">
         <div className="px-4 pb-4 pt-5">
-          <BrandWordmark subtitle="v1.1" />
+          <BrandWordmark subtitle="v1.1.1" />
         </div>
 
         <div className="mx-3 border-t border-border" />
