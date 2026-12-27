@@ -20,6 +20,7 @@
   <img alt="React 19" src="https://img.shields.io/badge/React-19-1E293B?style=for-the-badge&logo=react&logoColor=61DAFB" />
   <img alt="OCI v2" src="https://img.shields.io/badge/OCI-Distribution_v2-2563EB?style=for-the-badge&logo=opencontainersinitiative&logoColor=white" />
   <img alt="linux/amd64 + arm64" src="https://img.shields.io/badge/OCI-amd64%20%7C%20arm64-0F172A?style=for-the-badge&logo=docker&logoColor=white" />
+  <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-2563EB?style=for-the-badge" /></a>
 </p>
 
 </div>
@@ -93,4 +94,4 @@ docker-compose.yml Server 与 Agent 部署编排示例
 
 ---
 
-**许可证**：本仓库保留全部专有权利。在明确添加公共开源许可证前，默认不授予任何公开许可。
+**许可证**：本项目采用 [Apache License 2.0](./LICENSE) 开源协议。

@@ -20,6 +20,7 @@
   <img alt="React 19" src="https://img.shields.io/badge/React-19-1E293B?style=for-the-badge&logo=react&logoColor=61DAFB" />
   <img alt="OCI v2" src="https://img.shields.io/badge/OCI-Distribution_v2-2563EB?style=for-the-badge&logo=opencontainersinitiative&logoColor=white" />
   <img alt="linux/amd64 + arm64" src="https://img.shields.io/badge/OCI-amd64%20%7C%20arm64-0F172A?style=for-the-badge&logo=docker&logoColor=white" />
+  <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-2563EB?style=for-the-badge" /></a>
 </p>
 
 </div>
@@ -95,4 +96,4 @@ In-depth architecture and engineering rules are maintained in Simplified Chinese
 
 ---
 
-**License**: All proprietary rights reserved. No public open-source license is granted unless explicitly added.
+**License**: Licensed under the [Apache License 2.0](./LICENSE).
