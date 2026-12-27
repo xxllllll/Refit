@@ -1,106 +1,96 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
+import { Toaster } from "sonner";
+import { AppShell } from "@/components/AppShell";
 import { AuthProvider, useAuth } from "@/lib/auth";
-import { ThemeProvider } from "@/lib/theme";
-import { Layout } from "@/components/Layout";
-import { LoginPage } from "@/pages/LoginPage";
-import { DashboardPage } from "@/pages/DashboardPage";
-import { ContainersPage } from "@/pages/ContainersPage";
-import { HistoryPage } from "@/pages/HistoryPage";
-import { SettingsPage } from "@/pages/SettingsPage";
-import { HostsPage } from "@/pages/HostsPage";
-import { ApprovalsPage } from "@/pages/ApprovalsPage";
-import { TemplatesPage } from "@/pages/TemplatesPage";
-import { CredentialsPage } from "@/pages/CredentialsPage";
-import { UsersPage } from "@/pages/UsersPage";
-import { Toaster } from "@/components/ui/sonner";
-import { roleAtLeast, type Role } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
+import { useRealtimeWs } from "@/lib/ws";
+import { WorkbenchPage } from "@/pages/workbench/WorkbenchPage";
 
-/** RequireAuth gates the app shell behind a valid session. While the initial
- *  /api/auth/me check is in flight it renders nothing to avoid a login flash. */
-function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  if (!user) return <Navigate to="/login" replace />;
-  return <>{children}</>;
-}
+const LoginPage = lazy(() =>
+  import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })),
+);
+const JobsPage = lazy(() =>
+  import("@/pages/jobs/JobsPage").then((m) => ({ default: m.JobsPage })),
+);
+const HostsPage = lazy(() =>
+  import("@/pages/hosts/HostsPage").then((m) => ({ default: m.HostsPage })),
+);
+const SettingsPage = lazy(() =>
+  import("@/pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
 
-/** RequireRole gates a route behind a minimum role. Lower-privileged users are
- *  bounced to the containers page rather than seeing a forbidden screen — the
- *  nav already hides these links, so this only catches direct URL access. */
-function RequireRole({ min, children }: { min: Role; children: React.ReactNode }) {
-  const { user } = useAuth();
-  if (!roleAtLeast(user?.role, min)) return <Navigate to="/" replace />;
-  return <>{children}</>;
-}
-
-function AppRoutes() {
-  const { user, loading } = useAuth();
+function RouteFallback() {
   return (
-    <Routes>
-      <Route
-        path="/login"
-        element={loading ? null : user ? <Navigate to="/" replace /> : <LoginPage />}
-      />
-      <Route
-        path="/"
-        element={
-          <RequireAuth>
-            <Layout />
-          </RequireAuth>
-        }
-      >
-        <Route index element={<DashboardPage />} />
-        <Route path="containers" element={<ContainersPage />} />
-        <Route path="history" element={<HistoryPage />} />
-        <Route path="approvals" element={<ApprovalsPage />} />
-        <Route
-          path="hosts"
-          element={
-            <RequireRole min="admin">
-              <HostsPage />
-            </RequireRole>
-          }
-        />
-        <Route
-          path="templates"
-          element={
-            <RequireRole min="admin">
-              <TemplatesPage />
-            </RequireRole>
-          }
-        />
-        <Route
-          path="credentials"
-          element={
-            <RequireRole min="admin">
-              <CredentialsPage />
-            </RequireRole>
-          }
-        />
-        <Route
-          path="users"
-          element={
-            <RequireRole min="admin">
-              <UsersPage />
-            </RequireRole>
-          }
-        />
-        <Route path="settings" element={<SettingsPage />} />
-      </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <div className="flex min-h-[240px] items-center justify-center">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        正在加载视图...
+      </div>
+    </div>
   );
 }
 
-export default function App() {
+function ProtectedLayout() {
+  const { loading, authenticated } = useAuth();
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const wsState = useRealtimeWs(queryClient, authenticated);
+
+  if (loading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-background">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          正在初始化控制台...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
   return (
-    <ThemeProvider>
-      <BrowserRouter>
-        <AuthProvider>
-          <AppRoutes />
-          <Toaster />
-        </AuthProvider>
-      </BrowserRouter>
-    </ThemeProvider>
+    <AppShell wsState={wsState}>
+      <Suspense fallback={<RouteFallback />}>
+        <Outlet />
+      </Suspense>
+    </AppShell>
+  );
+}
+
+function ThemedToaster() {
+  const { resolved } = useTheme();
+  return <Toaster theme={resolved} position="bottom-right" richColors closeButton />;
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route
+            path="/login"
+            element={
+              <Suspense fallback={<RouteFallback />}>
+                <LoginPage />
+              </Suspense>
+            }
+          />
+          <Route element={<ProtectedLayout />}>
+            <Route path="/" element={<WorkbenchPage />} />
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/hosts" element={<HostsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <ThemedToaster />
+      </AuthProvider>
+    </BrowserRouter>
   );
 }

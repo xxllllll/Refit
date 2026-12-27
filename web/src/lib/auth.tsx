@@ -1,55 +1,99 @@
-// Auth context: tracks the current user, exposes login/logout, and gates the app
-// behind a login screen. On mount it probes /api/auth/me to restore an existing
-// session (httpOnly cookie), so a page refresh stays logged in.
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
-import { api, type User } from "./api";
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, onUnauthorized } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
+import type { AuthMode } from "@/types/api";
 
-interface AuthCtx {
-  user: User | null;
+interface AuthContextValue {
   loading: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  authenticated: boolean;
+  authMode: AuthMode;
+  login: (password: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshAuth: () => Promise<void>;
 }
 
-const Ctx = createContext<AuthCtx | null>(null);
+const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
+  const meQuery = useQuery({
+    queryKey: queryKeys.authMe,
+    queryFn: async () => {
+      try {
+        return await api.getAuthMe();
+      } catch {
+        return { authenticated: false, authMode: "password" as AuthMode };
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  // 订阅全局 401 事件：自动清空登录态与业务缓存
   useEffect(() => {
-    api
-      .me()
-      .then(setUser)
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
-  }, []);
+    return onUnauthorized(() => {
+      const current = queryClient.getQueryData<{ authenticated: boolean; authMode: AuthMode }>(
+        queryKeys.authMe,
+      );
+      queryClient.setQueryData(queryKeys.authMe, {
+        authenticated: false,
+        authMode: current?.authMode ?? "password",
+      });
+      queryClient.removeQueries({
+        predicate: (q) => q.queryKey[0] !== "auth",
+      });
+    });
+  }, [queryClient]);
 
-  const login = async (username: string, password: string) => {
-    await api.login(username, password);
-    setUser(await api.me());
-  };
-
-  const logout = async () => {
-    await api.logout();
-    setUser(null);
-  };
-
-  return (
-    <Ctx.Provider value={{ user, loading, login, logout }}>
-      {children}
-    </Ctx.Provider>
+  const login = useCallback(
+    async (password: string) => {
+      await api.login(password);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.authMe });
+      await queryClient.refetchQueries({ queryKey: queryKeys.authMe });
+    },
+    [queryClient],
   );
+
+  const logout = useCallback(async () => {
+    try {
+      await api.logout();
+    } finally {
+      queryClient.setQueryData(queryKeys.authMe, {
+        authenticated: false,
+        authMode: "password" as AuthMode,
+      });
+      queryClient.removeQueries({
+        predicate: (q) => q.queryKey[0] !== "auth",
+      });
+    }
+  }, [queryClient]);
+
+  const refreshAuth = useCallback(async () => {
+    await queryClient.refetchQueries({ queryKey: queryKeys.authMe });
+  }, [queryClient]);
+
+  const authMode: AuthMode = meQuery.data?.authMode ?? "password";
+  const authenticated = Boolean(meQuery.data?.authenticated);
+
+  const value = useMemo(
+    () => ({
+      loading: meQuery.isPending,
+      authenticated,
+      authMode,
+      login,
+      logout,
+      refreshAuth,
+    }),
+    [meQuery.isPending, authenticated, authMode, login, logout, refreshAuth],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-export function useAuth() {
-  const ctx = useContext(Ctx);
-  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth 必须在 AuthProvider 内部使用");
   return ctx;
 }

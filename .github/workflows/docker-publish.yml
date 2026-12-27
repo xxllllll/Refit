@@ -1,7 +1,7 @@
 name: Build and publish image
 
 # Builds the multi-arch image and pushes it to GitHub Container Registry.
-#  - push to main           -> ghcr.io/<owner>/dockerdog:edge
+#  - push to main           -> ghcr.io/<owner>/refit:edge
 #  - push a tag like v1.2.3 -> :1.2.3, :1.2, :1, and :latest
 # Pull requests build only (no push) so forks can't publish.
 on:

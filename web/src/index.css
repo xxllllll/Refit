@@ -1,160 +1,188 @@
 @import "tailwindcss";
-
-/* Self-hosted fonts (airgap-safe; bundled at build time).
-   Fetch (light): Outfit + Space Mono. Sentinel (dark): Archivo + JetBrains Mono. */
-@import "@fontsource-variable/outfit";
-@import "@fontsource/space-mono/400.css";
-@import "@fontsource/space-mono/700.css";
-@import "@fontsource-variable/archivo";
 @import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 /* ──────────────────────────────────────────────────────────────────────────
-   DockerDog — two faithful skins, switched by theme.
-   Light = "Fetch":     warm bone paper · coral · Outfit · friendly, rounded.
-   Dark  = "Sentinel":  near-black console · signal-green · Archivo · tactical.
-   Channels are bare HSL so hsl(var(--x)) and hsl(var(--x) / <a>) both work.
+   Refit 设计系统 · 方案 A · 瑞士极简白（Swiss Precision Light）
+   - 默认纯白画布 + #FAFAFA 辅面 + 1px #E5E5E5 发丝线切割网格（列表 0 阴影）
+   - 炭黑主操作色 #171717 + 钴蓝信号 #2563EB + 翡翠绿 #059669 + 琥珀 #D97706 + 朱红 #DC2626
+   - 所有色值通道均为裸 HSL，支持 hsl(var(--token) / <alpha>) 语法，亮/暗对比度均 >= 4.5:1
    ────────────────────────────────────────────────────────────────────────── */
 :root {
-  --background: 47 30% 95%;
-  --foreground: 34 14% 10%;
-  --card: 0 0% 100%;
-  --card-foreground: 34 14% 10%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 34 14% 10%;
-  --primary: 14 100% 58%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 40 25% 92%;
-  --secondary-foreground: 34 14% 18%;
-  --muted: 40 22% 92%;
-  --muted-foreground: 37 9% 38%;
-  --accent: 38 30% 90%;
-  --accent-foreground: 34 14% 18%;
-  --destructive: 0 64% 53%;
+  --background: 0 0% 100%;          /* #FFFFFF 纯白主画布 */
+  --foreground: 0 0% 9%;            /* #171717 炭黑主文本 */
+  --surface: 0 0% 100%;             /* #FFFFFF */
+  --surface-foreground: 0 0% 9%;    /* #171717 */
+  --surface-alt: 0 0% 98%;          /* #FAFAFA 侧栏/表头/分组头 */
+  --surface-hover: 0 0% 96%;        /* #F5F5F5 行悬浮 */
+  --muted: 0 0% 96%;                /* #F5F5F5 */
+  --muted-foreground: 0 0% 32%;     /* #525252 次级文本 */
+  --subtle-foreground: 0 0% 45%;    /* #737373 弱文本 */
+  --border: 0 0% 90%;               /* #E5E5E5 发丝线边框 */
+  --border-strong: 0 0% 83%;        /* #D4D4D4 强化边框 */
+  --input: 0 0% 83%;                /* #D4D4D4 */
+
+  /* 炭黑主操作色（对比度 > 17:1） */
+  --primary: 0 0% 9%;               /* #171717 */
+  --primary-hover: 0 0% 15%;        /* #262626 */
+  --primary-foreground: 0 0% 100%;  /* #FFFFFF */
+  --primary-soft: 0 0% 96%;         /* #F5F5F5 */
+
+  --secondary: 0 0% 96%;
+  --secondary-foreground: 0 0% 9%;
+  --ring: 221 83% 53%;              /* #2563EB 精密钴蓝焦点环 */
+
+  /* 钴蓝信号色（有新镜像 / 执行中 / 活跃强调） */
+  --accent: 221 83% 53%;            /* #2563EB */
+  --accent-soft: 214 100% 97%;      /* #EFF6FF */
+  --accent-foreground: 224 76% 48%; /* #1D4ED8 */
+  --accent-border: 213 97% 87%;     /* #BFDBFE */
+
+  --destructive: 0 72% 51%;         /* #DC2626 */
   --destructive-foreground: 0 0% 100%;
-  --success: 146 67% 37%;
-  --warning: 39 90% 41%;
-  --border: 40 25% 87%;
-  --input: 40 25% 85%;
-  --ring: 14 100% 58%;
 
-  /* Semantic status tokens — saturated fg + soft bg pair for pills/LEDs. */
-  --ok: 146 67% 35%;
-  --ok-soft: 142 50% 91%;
-  --warn: 39 90% 38%;
-  --warn-soft: 43 83% 89%;
-  --bad: 0 64% 51%;
-  --bad-soft: 0 76% 93%;
-  --running: 219 84% 56%;
-  --running-soft: 219 94% 94%;
+  /* 语义状态色：翡翠绿 / 钴蓝 / 琥珀 / 朱红 */
+  --ok: 161 94% 24%;                /* #047857 */
+  --ok-dot: 160 84% 39%;            /* #059669 */
+  --ok-soft: 152 81% 96%;           /* #ECFDF5 */
+  --ok-border: 152 60% 80%;         /* #A7F3D0 */
 
-  /* Brand-soft used for active nav / chips. */
-  --primary-soft: 16 100% 93%;
+  --running: 224 76% 48%;           /* #1D4ED8 */
+  --running-dot: 221 83% 53%;       /* #2563EB */
+  --running-soft: 214 100% 97%;     /* #EFF6FF */
+  --running-border: 213 97% 87%;    /* #BFDBFE */
 
-  --radius: 0.85rem;
+  --warn: 32 95% 37%;               /* #B45309 */
+  --warn-dot: 38 92% 50%;           /* #D97706 */
+  --warn-soft: 48 100% 96%;         /* #FFFBEB */
+  --warn-border: 45 93% 77%;        /* #FDE68A */
 
-  /* Fetch typography. CJK falls through to system fonts so 中文 stays crisp. */
-  --font-display: "Outfit Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Outfit Variable", ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-    sans-serif;
-  --font-mono: "Space Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
+  --bad: 0 74% 42%;                 /* #B91C1C */
+  --bad-dot: 0 72% 51%;             /* #DC2626 */
+  --bad-soft: 0 86% 97%;            /* #FEF2F2 */
+  --bad-border: 0 93% 89%;          /* #FECACA */
 
-  /* Per-theme background atmosphere (applied on body). */
-  --app-bg:
-    radial-gradient(900px 420px at 108% -8%, hsl(14 100% 90% / 0.9) 0%, transparent 55%),
-    hsl(var(--background));
-}
+  --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.08);
+  --radius: 0.375rem;               /* 6px 瑞士利落直角感 */
 
-.dark {
-  --background: 210 37% 7%;
-  --foreground: 210 38% 93%;
-  --card: 212 36% 10%;
-  --card-foreground: 210 38% 93%;
-  --popover: 212 39% 9%;
-  --popover-foreground: 210 38% 93%;
-  --primary: 158 75% 51%;
-  --primary-foreground: 160 84% 7%;
-  --secondary: 209 28% 15%;
-  --secondary-foreground: 210 38% 93%;
-  --muted: 209 26% 14%;
-  --muted-foreground: 207 19% 57%;
-  --accent: 209 28% 16%;
-  --accent-foreground: 210 38% 93%;
-  --destructive: 0 75% 64%;
-  --destructive-foreground: 0 0% 100%;
-  --success: 158 75% 51%;
-  --warning: 40 100% 65%;
-  --border: 209 31% 17%;
-  --input: 209 31% 20%;
-  --ring: 158 75% 51%;
-
-  --ok: 158 75% 51%;
-  --ok-soft: 158 61% 14%;
-  --warn: 40 100% 65%;
-  --warn-soft: 38 54% 15%;
-  --bad: 0 100% 70%;
-  --bad-soft: 0 43% 18%;
-  --running: 205 100% 68%;
-  --running-soft: 205 64% 17%;
-
-  --primary-soft: 158 61% 14%;
-
-  /* Sentinel typography. */
-  --font-display: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "IBM Plex Sans", "Inter", system-ui,
     sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular",
     "Menlo", "Consolas", monospace;
+}
 
-  --app-bg:
-    radial-gradient(1100px 520px at 82% -12%, hsl(205 60% 22% / 0.55) 0%, transparent 60%),
-    hsl(var(--background));
+/* 同源瑞士精密暗色主题（手动切换或系统深色时激活，对比度 >= 4.5:1） */
+.dark {
+  --background: 0 0% 5%;            /* #0D0D0D */
+  --foreground: 0 0% 95%;           /* #F2F2F2 */
+  --surface: 0 0% 7%;               /* #121212 */
+  --surface-foreground: 0 0% 95%;
+  --surface-alt: 0 0% 9%;           /* #171717 */
+  --surface-hover: 0 0% 12%;        /* #1F1F1F */
+  --muted: 0 0% 13%;                /* #212121 */
+  --muted-foreground: 0 0% 66%;     /* #A8A8A8 */
+  --subtle-foreground: 0 0% 52%;    /* #858585 */
+  --border: 0 0% 16%;               /* #292929 */
+  --border-strong: 0 0% 23%;        /* #3B3B3B */
+  --input: 0 0% 22%;
+
+  --primary: 0 0% 95%;              /* #F2F2F2 */
+  --primary-hover: 0 0% 100%;       /* #FFFFFF */
+  --primary-foreground: 0 0% 7%;    /* #121212 */
+  --primary-soft: 0 0% 14%;
+
+  --secondary: 0 0% 14%;
+  --secondary-foreground: 0 0% 95%;
+  --ring: 217 91% 65%;
+
+  --accent: 217 91% 65%;
+  --accent-soft: 221 55% 15%;
+  --accent-foreground: 213 97% 78%;
+  --accent-border: 221 48% 28%;
+
+  --destructive: 0 72% 58%;
+  --destructive-foreground: 0 0% 100%;
+
+  --ok: 158 68% 55%;
+  --ok-dot: 158 68% 52%;
+  --ok-soft: 160 52% 13%;
+  --ok-border: 160 45% 24%;
+
+  --running: 213 94% 72%;
+  --running-dot: 217 91% 65%;
+  --running-soft: 221 55% 15%;
+  --running-border: 221 48% 28%;
+
+  --warn: 43 96% 64%;
+  --warn-dot: 43 96% 58%;
+  --warn-soft: 38 56% 14%;
+  --warn-border: 39 50% 26%;
+
+  --bad: 0 88% 70%;
+  --bad-dot: 0 84% 64%;
+  --bad-soft: 0 50% 15%;
+  --bad-border: 0 46% 27%;
+
+  --shadow-float: 0 14px 40px rgba(0, 0, 0, 0.45);
 }
 
 @theme inline {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-popover: hsl(var(--popover));
-  --color-popover-foreground: hsl(var(--popover-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-primary-soft: hsl(var(--primary-soft));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-surface: hsl(var(--surface));
+  --color-surface-foreground: hsl(var(--surface-foreground));
+  --color-surface-alt: hsl(var(--surface-alt));
+  --color-surface-hover: hsl(var(--surface-hover));
   --color-muted: hsl(var(--muted));
   --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-success: hsl(var(--success));
-  --color-warning: hsl(var(--warning));
+  --color-subtle-foreground: hsl(var(--subtle-foreground));
   --color-border: hsl(var(--border));
+  --color-border-strong: hsl(var(--border-strong));
   --color-input: hsl(var(--input));
+
+  --color-primary: hsl(var(--primary));
+  --color-primary-hover: hsl(var(--primary-hover));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-primary-soft: hsl(var(--primary-soft));
+
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
   --color-ring: hsl(var(--ring));
 
+  --color-accent: hsl(var(--accent));
+  --color-accent-soft: hsl(var(--accent-soft));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-accent-border: hsl(var(--accent-border));
+
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+
   --color-ok: hsl(var(--ok));
+  --color-ok-dot: hsl(var(--ok-dot));
   --color-ok-soft: hsl(var(--ok-soft));
-  --color-warn: hsl(var(--warn));
-  --color-warn-soft: hsl(var(--warn-soft));
-  --color-bad: hsl(var(--bad));
-  --color-bad-soft: hsl(var(--bad-soft));
+  --color-ok-border: hsl(var(--ok-border));
+
   --color-running: hsl(var(--running));
+  --color-running-dot: hsl(var(--running-dot));
   --color-running-soft: hsl(var(--running-soft));
+  --color-running-border: hsl(var(--running-border));
 
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
+  --color-warn: hsl(var(--warn));
+  --color-warn-dot: hsl(var(--warn-dot));
+  --color-warn-soft: hsl(var(--warn-soft));
+  --color-warn-border: hsl(var(--warn-border));
 
-  /* Extra-small breakpoint for the mobile nav labels (used by xs:* utilities). */
-  --breakpoint-xs: 25rem;
+  --color-bad: hsl(var(--bad));
+  --color-bad-dot: hsl(var(--bad-dot));
+  --color-bad-soft: hsl(var(--bad-soft));
+  --color-bad-border: hsl(var(--bad-border));
 
-  --font-display: var(--font-display);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-md: var(--radius);
+  --radius-sm: calc(var(--radius) - 2px);
+
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
 }
@@ -163,31 +191,96 @@
   border-color: hsl(var(--border));
 }
 
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
-  min-height: 100vh;
-  background: var(--app-bg) fixed;
+  min-height: 100dvh;
+  background-color: hsl(var(--background));
   color: hsl(var(--foreground));
   font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-/* Display font for headings with theme-appropriate tracking. */
-h1, h2, h3 {
-  font-family: var(--font-display);
-  letter-spacing: -0.02em;
-}
-.dark h1, .dark h2, .dark h3 {
-  letter-spacing: -0.01em;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* subtle themed scrollbar */
-::-webkit-scrollbar { width: 10px; height: 10px; }
+.shadow-float {
+  box-shadow: var(--shadow-float);
+}
+
+/* 瑞士工程网格背景（用于登录页克制工业底纹） */
+.swiss-grid-bg {
+  background-image:
+    linear-gradient(to right, hsl(var(--border) / 0.55) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(var(--border) / 0.55) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* 发丝级钴蓝流光进度条（纯 transform 合成，零回流） */
+@keyframes swiss-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.swiss-shimmer-runner {
+  animation: swiss-shimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 精密呼吸涟漪环（Radar Ping） */
+@keyframes radar-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.radar-ping-ring {
+  animation: radar-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+/* 克制滚动条 */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: hsl(var(--muted-foreground) / 0.3);
+  background: hsl(var(--border-strong));
   border-radius: 9999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--muted-foreground) / 0.5);
+  background: hsl(var(--subtle-foreground));
+}
+
+/* 遵循系统减少动态偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .swiss-shimmer-runner,
+  .radar-ping-ring {
+    animation: none !important;
+  }
 }

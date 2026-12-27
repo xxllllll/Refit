@@ -1,47 +1,62 @@
-# DockerDog control plane — single-container deployment.
+# Refit 容器镜像更新控制平面 — Server + Agent 部署示例
 #
-# Quick start:
-#   1. Set a strong admin password below (DOCKERDOG_ADMIN_PASSWORD).
+# 快速启动：
+#   1. 修改下方 REFIT_PASSWORD 为强口令
 #   2. docker compose up -d --build
-#   3. Open http://<host>:8080 and log in as "admin".
+#   3. 访问 http://<host>:8080 登录控制台
 #
-# Security: DockerDog controls the Docker daemon (it can stop/recreate any
-# container), so the control plane is effectively root on this host. Auth is
-# mandatory, but DO NOT expose port 8080 directly to the internet — keep it on a
-# private network / behind a reverse proxy with TLS. The admin password seeds
-# only on first run; later changes are made in the UI.
+# 远端 Agent 节点：在「节点管理」创建节点并复制生成的 Token，按下方
+# refit-agent 示例在远端宿主机运行（无需暴露公网端口，Agent 主动反连 Server）。
 
 services:
-  dockerdog:
+  refit-server:
     build: .
-    # Or use a prebuilt image instead of build:
-    # image: ghcr.io/xxllllll/dockerdog:latest
-    container_name: dockerdog
+    # image: ghcr.io/xxllllll/refit:latest
+    container_name: refit-server
     restart: unless-stopped
+    command: ["server"]
     ports:
       - "8080:8080"
     environment:
-      # Seeds the admin user on first run (ignored once a user exists).
-      DOCKERDOG_ADMIN_PASSWORD: "change-me-please"
-      # Stable key for encrypting registry credentials at rest. Set a long
-      # random value so stored credentials survive an admin-password change.
-      DOCKERDOG_SECRET: "change-me-to-a-long-random-string"
-      # Optional overrides:
-      # DOCKERDOG_ADMIN_USER: "admin"
-      # DOCKERDOG_ADDR: ":8080"
-      # Set to "true" only when served over HTTPS (adds Secure flag to cookie).
-      # DOCKERDOG_SECURE_COOKIE: "false"
+      # 首次启动初始化登录口令（写入 Argon2id 哈希后，后续在界面中修改；兼容 REFIT_ADMIN_PASSWORD）
+      REFIT_PASSWORD: "change-me-please"
+      # 鉴权模式：password（默认）或 forward_auth（配合反代如 Authelia/Tailscale）
+      REFIT_AUTH_MODE: "password"
+      # 或直接指定受信反代请求头一步启用 forward_auth（优先级高于 REFIT_AUTH_MODE）：
+      # REFIT_TRUST_FORWARD_AUTH: "Remote-User"
+      # 经 HTTPS 反代访问时建议设为 true
+      REFIT_SECURE_COOKIE: "false"
+      # 可选：用于自动生成远端 Agent 接入片段的外部访问地址
+      # REFIT_PUBLIC_URL: "https://refit.example.com"
+      # 可选：显式指定 AEAD 主密钥（未设置时自动在 /data/master.key 生成 0600 随机密钥）
+      # REFIT_MASTER_KEY: ""
+      # REFIT_ADDR: "0.0.0.0:8080"
+      # REFIT_DATA_DIR: "/data"
+      # RUST_LOG: "info,refit=info"
     volumes:
-      # Docker socket: read-write is REQUIRED (DockerDog stops/recreates
-      # containers to apply updates). On most hosts the socket is here; on
-      # OrbStack/Colima/Docker Desktop adjust the host path accordingly.
+      # 必须具备读写权限以执行容器重建与旧镜像清理
       - /var/run/docker.sock:/var/run/docker.sock
-      # Persistent state: SQLite DB (users, history, settings, prefs).
-      - dockerdog-data:/data
-      # Optional: mount the host Docker config for private registry auth so
-      # detection/updates work for private images. You can also add registry
-      # credentials in the UI (Credentials page) instead.
+      # 持久化 SQLite 数据库 (refit.db) 与 AEAD 主密钥 (master.key, 0600)
+      - refit-data:/data
+      # 可选：挂载宿主机 Docker 配置，便于在「设置中心 -> 私有仓库凭据」一键导入
       # - ~/.docker/config.json:/root/.docker/config.json:ro
 
+  # 远端 Agent 接入参考（本机调试可使用: docker compose --profile agent up -d）
+  refit-agent:
+    profiles: ["agent"]
+    build: .
+    # image: ghcr.io/xxllllll/refit:latest
+    container_name: refit-agent
+    restart: unless-stopped
+    command: ["agent"]
+    environment:
+      # 指向控制平面的 Agent WebSocket 入口（生产环境强烈建议使用 wss://）
+      REFIT_SERVER_URL: "ws://refit-server:8080/api/agent/ws"
+      # 在控制台「节点管理」创建节点后获得的一次性 Token
+      REFIT_AGENT_TOKEN: "replace-with-agent-token"
+      # RUST_LOG: "info,refit=info"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
 volumes:
-  dockerdog-data:
+  refit-data:

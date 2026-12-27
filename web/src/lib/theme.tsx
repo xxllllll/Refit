@@ -1,65 +1,93 @@
-// Theme provider: light/dark with system default and localStorage persistence.
-// Applies the `dark` class on <html> for Tailwind's class-based dark mode.
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 
-type Theme = "light" | "dark" | "system";
+export type ThemePreference = "light" | "dark" | "system";
+export type ResolvedTheme = "light" | "dark";
+
+const STORAGE_KEY = "refit-theme";
 
 interface ThemeContextValue {
-  theme: Theme;
-  setTheme: (t: Theme) => void;
-  // resolved is the actual applied theme (system resolved to light/dark).
-  resolved: "light" | "dark";
+  preference: ThemePreference;
+  resolved: ResolvedTheme;
+  setPreference: (next: ThemePreference) => void;
+  cycleTheme: () => void;
 }
 
-const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
+const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-const STORAGE_KEY = "dockerdog-theme";
-
-function systemPrefersDark(): boolean {
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+function readStoredPreference(): ThemePreference {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === "light" || raw === "dark" || raw === "system") return raw;
+  } catch {
+    // 忽略受限存储环境
+  }
+  return "light";
 }
 
-function resolve(theme: Theme): "light" | "dark" {
-  if (theme === "system") return systemPrefersDark() ? "dark" : "light";
-  return theme;
+function getSystemTheme(): ResolvedTheme {
+  if (typeof window === "undefined") return "light";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(
-    () => (localStorage.getItem(STORAGE_KEY) as Theme) || "system",
-  );
-  const [resolved, setResolved] = useState<"light" | "dark">(() => resolve(theme));
+  const [preference, setPreferenceState] = useState<ThemePreference>(readStoredPreference);
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(getSystemTheme);
 
   useEffect(() => {
-    const apply = () => {
-      const r = resolve(theme);
-      setResolved(r);
-      document.documentElement.classList.toggle("dark", r === "dark");
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = (ev: MediaQueryListEvent) => {
+      setSystemTheme(ev.matches ? "dark" : "light");
     };
-    apply();
-    // React to OS theme changes while in "system" mode.
-    if (theme === "system") {
-      const mq = window.matchMedia("(prefers-color-scheme: dark)");
-      mq.addEventListener("change", apply);
-      return () => mq.removeEventListener("change", apply);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, []);
+
+  const resolved: ResolvedTheme = preference === "system" ? systemTheme : preference;
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", resolved === "dark");
+  }, [resolved]);
+
+  const setPreference = useCallback((next: ThemePreference) => {
+    setPreferenceState(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // 忽略写入失败
     }
-  }, [theme]);
+  }, []);
 
-  const setTheme = (t: Theme) => {
-    localStorage.setItem(STORAGE_KEY, t);
-    setThemeState(t);
-  };
+  const cycleTheme = useCallback(() => {
+    setPreferenceState((prev) => {
+      const next: ThemePreference =
+        prev === "light" ? "dark" : prev === "dark" ? "system" : "light";
+      try {
+        localStorage.setItem(STORAGE_KEY, next);
+      } catch {
+        // 忽略写入失败
+      }
+      return next;
+    });
+  }, []);
 
-  return (
-    <ThemeContext.Provider value={{ theme, setTheme, resolved }}>
-      {children}
-    </ThemeContext.Provider>
+  const value = useMemo(
+    () => ({ preference, resolved, setPreference, cycleTheme }),
+    [preference, resolved, setPreference, cycleTheme],
   );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
-export function useTheme() {
+export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
-  if (!ctx) throw new Error("useTheme must be used within ThemeProvider");
+  if (!ctx) throw new Error("useTheme 必须在 ThemeProvider 内部使用");
   return ctx;
 }
