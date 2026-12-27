@@ -18,7 +18,7 @@ use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 /// Canonical Docker Hub distribution registry hostname.
@@ -120,11 +120,26 @@ impl Platform {
         }
     }
 
+    /// Return `<arch>/<variant>` when a variant is present (e.g. `arm64/v8`),
+    /// or `<arch>` otherwise (e.g. `amd64`).
+    pub fn arch_with_variant(&self) -> String {
+        match &self.variant {
+            Some(v) if !v.is_empty() => format!("{}/{}", self.arch, v),
+            _ => self.arch.clone(),
+        }
+    }
+
     fn cache_key(&self) -> String {
         match &self.variant {
             Some(v) if !v.is_empty() => format!("{}/{}/{}", self.os, self.arch, v),
             _ => format!("{}/{}", self.os, self.arch),
         }
+    }
+}
+
+impl std::fmt::Display for Platform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.cache_key())
     }
 }
 
@@ -352,9 +367,20 @@ struct DigestCacheKey {
     auth_hash: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedRemoteDigest {
+    digest: RemoteDigest,
+    /// `true` when the remote response was a multi-arch index whose child
+    /// platform digest was intentionally skipped because the caller already
+    /// matched `top_digest`. Subsequent callers that do not match `top_digest`
+    /// must bypass this partial entry, resolve the child digest, and upgrade
+    /// the shared cache entry.
+    child_unresolved: bool,
+}
+
 #[derive(Debug, Clone)]
 struct DigestCacheEntry {
-    value: RemoteDigest,
+    value: CachedRemoteDigest,
     inserted_at: Instant,
     last_used_seq: u64,
 }
@@ -378,7 +404,7 @@ impl DigestCache {
         }
     }
 
-    fn get(&mut self, key: &DigestCacheKey, now: Instant) -> Option<RemoteDigest> {
+    fn get(&mut self, key: &DigestCacheKey, now: Instant) -> Option<CachedRemoteDigest> {
         let expired = self
             .entries
             .get(key)
@@ -395,11 +421,21 @@ impl DigestCache {
         None
     }
 
-    fn insert(&mut self, key: DigestCacheKey, value: RemoteDigest, now: Instant) {
+    fn insert(&mut self, key: DigestCacheKey, value: CachedRemoteDigest, now: Instant) {
         // Evict expired items first.
         let ttl = self.ttl;
         self.entries
             .retain(|_, entry| now.saturating_duration_since(entry.inserted_at) < ttl);
+
+        // Under concurrent requests for the same key, never downgrade an already-resolved
+        // multi-arch entry back into a `child_unresolved` entry for the same `top_digest`.
+        if value.child_unresolved
+            && let Some(existing) = self.entries.get(&key)
+            && !existing.value.child_unresolved
+            && existing.value.digest.top_digest == value.digest.top_digest
+        {
+            return;
+        }
 
         // If still at capacity and inserting a new key, evict least-recently used.
         if !self.entries.contains_key(&key)
@@ -656,12 +692,14 @@ impl OciClient {
                 .cache
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(hit) = cache.get(&cache_key, Instant::now()) {
-                return Ok(hit);
+            if let Some(hit) = cache.get(&cache_key, Instant::now())
+                && (!hit.child_unresolved || hit.digest.matches_any_local(local_digests))
+            {
+                return Ok(hit.digest);
             }
         }
 
-        let result = self
+        let cached = self
             .fetch_remote_digest_uncached(image_ref, platform, local_digests, auth)
             .await?;
 
@@ -670,10 +708,10 @@ impl OciClient {
                 .cache
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cache.insert(cache_key, result.clone(), Instant::now());
+            cache.insert(cache_key, cached.clone(), Instant::now());
         }
 
-        Ok(result)
+        Ok(cached.digest)
     }
 
     async fn fetch_remote_digest_uncached(
@@ -682,7 +720,7 @@ impl OciClient {
         platform: &Platform,
         local_digests: &[String],
         auth: Option<&RegistryAuth>,
-    ) -> std::result::Result<RemoteDigest, OciError> {
+    ) -> std::result::Result<CachedRemoteDigest, OciError> {
         let manifest_url = format!(
             "{}/v2/{}/manifests/{}",
             self.base_url(&image_ref.registry),
@@ -717,9 +755,13 @@ impl OciClient {
 
         // Some legacy private registries reject HEAD with 405; fall back to GET.
         if response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            return self
+            let digest = self
                 .fetch_manifest_via_get(&manifest_url, auth_header.as_ref(), platform)
-                .await;
+                .await?;
+            return Ok(CachedRemoteDigest {
+                digest,
+                child_unresolved: false,
+            });
         }
 
         classify_status(response.status(), &manifest_url)?;
@@ -735,36 +777,33 @@ impl OciClient {
         let Some(top_digest) = top_digest else {
             // Non-compliant registry omitted Docker-Content-Digest on HEAD; fall back to GET.
             debug!(url = %manifest_url, "HEAD 响应缺少 Docker-Content-Digest，降级执行 GET");
-            return self
+            let digest = self
                 .fetch_manifest_via_get(&manifest_url, auth_header.as_ref(), platform)
-                .await;
+                .await?;
+            return Ok(CachedRemoteDigest {
+                digest,
+                child_unresolved: false,
+            });
         };
 
         let is_multi_arch_index = is_index_media_type(&content_type);
         let top_matches_local = local_digests.iter().any(|d| d == &top_digest);
 
-        let platform_digest = if is_multi_arch_index && !top_matches_local {
-            match self
+        let (platform_digest, child_unresolved) = if is_multi_arch_index && !top_matches_local {
+            let child = self
                 .resolve_platform_child_digest(&manifest_url, auth_header.as_ref(), platform)
-                .await
-            {
-                Ok(child) => child,
-                Err(err) => {
-                    warn!(
-                        url = %manifest_url,
-                        error = %err,
-                        "解析多架构 Manifest Index 失败，回退仅使用顶层 Digest 对比"
-                    );
-                    None
-                }
-            }
+                .await?;
+            (child, false)
         } else {
-            None
+            (None, is_multi_arch_index)
         };
 
-        Ok(RemoteDigest {
-            top_digest,
-            platform_digest,
+        Ok(CachedRemoteDigest {
+            digest: RemoteDigest {
+                top_digest,
+                platform_digest,
+            },
+            child_unresolved,
         })
     }
 
@@ -919,12 +958,11 @@ impl OciClient {
                 auth_fingerprint(item.auth.as_ref()),
             );
             if let Some(&idx) = key_to_job_idx.get(&key) {
-                // Merge local digests so multi-arch short-circuit knows all local digests.
-                for d in item.local_digests {
-                    if !unique_jobs[idx].2.contains(&d) {
-                        unique_jobs[idx].2.push(d);
-                    }
-                }
+                // Keep only digests held by ALL merged items so we only skip
+                // multi-arch child GET when every item matches `top_digest`.
+                unique_jobs[idx]
+                    .2
+                    .retain(|d| item.local_digests.contains(d));
                 item_to_job_idx.push(idx);
             } else {
                 let idx = unique_jobs.len();
@@ -1651,15 +1689,36 @@ mod tests {
             ..k1.clone()
         };
 
-        let d = |s: &str| RemoteDigest {
-            top_digest: s.into(),
-            platform_digest: None,
+        let d = |s: &str| CachedRemoteDigest {
+            digest: RemoteDigest {
+                top_digest: s.into(),
+                platform_digest: None,
+            },
+            child_unresolved: false,
         };
 
         cache.insert(k1.clone(), d("sha256:1"), t0);
         cache.insert(k2.clone(), d("sha256:2"), t0);
         // Touch k1 so k2 becomes least-recently used.
         assert_eq!(cache.get(&k1, t0 + Duration::from_secs(10)), Some(d("sha256:1")));
+        // Attempting to overwrite a resolved entry with a partial entry for the same top_digest must be ignored.
+        cache.insert(
+            k1.clone(),
+            CachedRemoteDigest {
+                digest: RemoteDigest {
+                    top_digest: "sha256:1".into(),
+                    platform_digest: None,
+                },
+                child_unresolved: true,
+            },
+            t0 + Duration::from_secs(10),
+        );
+        assert!(
+            !cache
+                .get(&k1, t0 + Duration::from_secs(10))
+                .unwrap()
+                .child_unresolved
+        );
         // Inserting k3 evicts k2 (capacity = 2).
         cache.insert(k3.clone(), d("sha256:3"), t0 + Duration::from_secs(11));
         assert_eq!(cache.len(), 2);

@@ -12,8 +12,8 @@
 
 | 子命令 | 角色 | 核心职责 |
 | --- | --- | --- |
-| `refit server` | 控制平面 + 本机引擎 | 提供 REST API、`/api/ws`（浏览器推送）、`/api/agent/ws`（Agent 接入）、内嵌 `web/dist` 静态站点、SQLite 状态存储、定时调度器、通知派发与本机 Docker 守护进程直连 |
-| `refit agent` | 远端宿主机代理 | 主动出站反连 `ws(s)://<server>/api/agent/ws`，接收并执行本机 Docker 巡检/更新/自更新 RPC，实时流式上报步骤日志；**零本地数据库、零凭据落盘、无需开放入站端口** |
+| `refit server` | 控制平面 + 本机引擎 | 提供 REST API、`/api/ws`（浏览器推送）、`/api/agent/ws`（Agent 接入）、内嵌 `web/dist` 静态站点、SQLite 状态存储、全集群统一 OCI v2 无拉取巡检（跨节点共享缓存）、定时调度器、通知派发与本机 Docker 守护进程直连 |
+| `refit agent` | 远端宿主机代理 | 主动出站反连 `ws(s)://<server>/api/agent/ws`，上报本机容器清单与摘要并执行更新/自更新 RPC，实时流式上报步骤日志；**零本地数据库、零凭据落盘、无需外网代理即可巡检、无需开放入站端口** |
 | `refit self-update-helper` | 安全自更新临时助手 | 由 `server` 或 `agent` 按需拉起的一次性旁路容器（`AutoRemove: true`），接管宿主机上 `refit` 容器自身的零损替换与失败回滚，完成后自动退出销毁 |
 
 ### 1.2 系统拓扑
@@ -32,8 +32,8 @@ flowchart LR
     Server -- "bollard Unix Socket" --> LocalDocker
     AgentA -- "主动反连 wss:///api/agent/ws (JSON-RPC)" --> Server
     AgentA -- "bollard Unix Socket" --> DockerA
-    Server -- "OCI v2 HEAD/GET (本机检测)" --> Registry
-    AgentA -- "OCI v2 HEAD/GET (按需临时凭据)" --> Registry
+    Server -- "OCI v2 HEAD/GET (全集群统一代检 + 全局缓存)" --> Registry
+    DockerA -. "镜像更新拉取 (按需临时凭据)" .-> Registry
     Server -- "事件通知" --> Notify
 ```
 
@@ -83,14 +83,13 @@ crates/
 
 ### 2.3 RPC 请求、按需单次下发凭据与流式进度
 
-- **请求帧**（Server → Agent）：`ServerToAgent::RpcRequest { requestId, jobId?, payload: RpcMethod }`，支持 4 种方法（定义于 `crates/protocol/src/rpc.rs`）：
-  1. `listContainers`：列举宿主机容器清单。
-  2. `detectUpdates { names, authByImage }`：对指定容器（空数组表示全部受管容器）执行无拉取 OCI v2 检测；`authByImage` 仅包含本次检测涉及的私有镜像凭据。
-  3. `updateContainer { name, auth?, healthCheck, healthTimeoutSecs, cleanupOldImage }`：执行单容器零损更新与自动回滚；`auth` 仅针对目标镜像按需下发。
-  4. `selfUpdate { targetImage? }`：拉起 `self-update-helper` 安全更新 Agent 自身。
+- **请求帧**（Server → Agent）：`ServerToAgent::RpcRequest { requestId, jobId?, payload: RpcMethod }`，支持 3 种方法（定义于 `crates/protocol/src/rpc.rs`）：
+  1. `listContainers`：列举宿主机容器清单（同步携带每个镜像的全部 `localDigests`，供服务端直接执行多架构无拉取 OCI 摘要比对，无需第二轮 RPC）。
+  2. `updateContainer { name, auth?, healthCheck, healthTimeoutSecs, cleanupOldImage }`：执行单容器零损更新与自动回滚；`auth` 仅针对目标镜像按需下发。
+  3. `selfUpdate { targetImage? }`：拉起 `self-update-helper` 安全更新 Agent 自身。
 - **凭据安全边界**：
-  - Server 根据镜像引用做最长前缀 `scope` 匹配（例如 `ghcr.io/org/app` 优先于 `ghcr.io`），从 SQLite 解密对应凭据后随单次 `RpcRequest` 下发。
-  - Agent 仅在当次 RPC 调用栈内存中持有 `RegistryAuth`，调用结束后立即释放，**绝不写入磁盘**；`RegistryAuth` 的 `Debug` 实现强制脱敏为 `[REDACTED]`。
+  - **巡检期零下发**：所有节点的无拉取 OCI v2 摘要检测均由 `refit server` 统一代检，私有仓库凭据全程留存服务端内存，绝不下发至远端 Agent。
+  - **更新期按需单次下发**：仅在触发容器更新时，Server 根据目标镜像做最长前缀 `scope` 匹配（例如 `ghcr.io/org/app` 优先于 `ghcr.io`），从 SQLite 解密对应凭据随单次 `updateContainer` 下发；Agent 仅在当次调用栈内存中持有 `RegistryAuth`，调用结束后立即释放，**绝不写入磁盘**；`RegistryAuth` 的 `Debug` 实现强制脱敏为 `[REDACTED]`。
 - **流式步骤日志**（Agent → Server）：执行期间每完成一个关键阶段，Agent 发送 `AgentToServer::JobProgress { requestId, jobId, step: JobStepLog }`；Server 追加至 `jobs.steps_json` 并即时广播 `WsEvent::JobLogAppended`。
 - **终态回复**（Agent → Server）：执行完毕后发送 `AgentToServer::RpcResponse { requestId, ok, result?, error? }`，唤醒 Server 侧等待的 `oneshot` 通道。
 
@@ -98,9 +97,12 @@ crates/
 
 ## 3. Docker 引擎与核心状态机
 
-### 3.1 无拉取 OCI Distribution v2 检测
+### 3.1 服务端统一无拉取 OCI Distribution v2 检测
 
-核心目标：**只读远端 Manifest Digest，不下载镜像层**，支持 Docker Hub、GHCR、Quay、ACR、Harbor 等标准 OCI v2 仓库及多架构镜像。
+核心目标：**全部节点（本机与所有远端 Agent）的 OCI 巡检统一由 `refit server` 代检，只读远端 Manifest Digest，不下载镜像层**，支持 Docker Hub、GHCR、Quay、ACR、Harbor 等标准 OCI v2 仓库及多架构镜像：
+
+- **免代理与零二次 RPC**：远端 Agent 在 `Hello` 握手时上报宿主机 Docker 平台 `(os, arch)`，巡检时仅执行一次 `listContainers` 上报容器清单与全量 `localDigests`；服务端按各节点目标平台统一向仓库发起检测，Agent 容器自身无需配置 `HTTP_PROXY` / `HTTPS_PROXY`。
+- **跨节点全局共享缓存**：服务端持有单一 `OciClient`（有界 5 分钟 TTL 内存缓存，按 `registry + repo + tag + platform + auth_hash` 索引），同架构多节点运行同一镜像时自动命中缓存，显著降低外部仓库请求与限流风险。
 
 1. **镜像引用规范化**：
    - 解析 `registry` / `repository` / `tag` / `pinned_digest`。
@@ -111,8 +113,8 @@ crates/
    - 请求 `realm` 获取短期 Bearer Token（若该镜像匹配到 `RegistryAuth`，以 HTTP Basic 附带凭据换取私有仓库 Token），附带 `Authorization: Bearer <token>` 重试。
 3. **多架构精准 Digest 对比（杜绝误报）**：
    - 首选发送 `HEAD /v2/<repo>/manifests/<tag>`，携带完整 `Accept` 头（OCI Image Index、Docker Manifest List v2、OCI Image Manifest、Docker Schema 2 Manifest）。
-   - 取得顶层 `Docker-Content-Digest`；若与本地 `RepoDigests` 中任一 digest 相等，直接判定 `up_to_date`（仅 1 次 HEAD 请求）。
-   - 若返回内容类型为 Manifest List / OCI Image Index 且顶层 digest 未直接命中本地 `RepoDigests`（部分旧版本 Docker 仅存子平台 digest），执行一次轻量 `GET` 解析索引 JSON，按宿主机 `(os, arch, variant)`（如 `linux/arm64/v8` 或 `linux/amd64`）取出对应平台子 Manifest Digest 与本地比对；仍不相等时确认 `update_available = true`。
+   - 取得顶层 `Docker-Content-Digest`；若与本次待检容器共同持有的本地 `RepoDigests` 命中，直接判定 `up_to_date`（仅 1 次 HEAD 请求），并在共享缓存中标记子平台 digest 尚未展开。
+   - 若返回内容类型为 Manifest List / OCI Image Index 且存在待检容器未命中顶层 digest（如仅存子平台 digest），即使命中未展开的缓存条目也会穿透执行一次轻量 `GET` 解析索引 JSON，按宿主机 `(os, arch, variant)`（如 `linux/arm64/v8` 或 `linux/amd64`）取出对应平台子 Manifest Digest 回填升级共享缓存；若 `GET` 失败则显式返回检测错误且不写入缓存，仍不相等时确认 `update_available = true`。
 
 ### 3.2 “保留旧容器直到健康”零损更新与回滚状态机
 

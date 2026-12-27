@@ -5,27 +5,30 @@
 //!   (invalid token 401, Hello/Welcome handshake, Heartbeat/Ack RTT, RemoteExecutor RPCs,
 //!   streaming JobProgress -> WsEvent::JobLogAppended, Orchestrator remote detect/update, disconnect cleanup)
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
+use base64::Engine as _;
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
-use refit_engine::{HostExecutor, ProgressSender, UpdateOptions};
+use refit_engine::{HostExecutor, ProgressSender, UpdateOptions, oci};
 use refit_protocol::rpc::{
-    AgentContainerInfo, AgentToServer, ContainerDetectResult, ContainerUpdateResult,
-    PROTOCOL_VERSION, RegistryAuth, SelfUpdateResult, ServerToAgent,
+    AgentContainerInfo, AgentToServer, ContainerUpdateResult, PROTOCOL_VERSION, RegistryAuth,
+    SelfUpdateResult, ServerToAgent,
 };
 use refit_protocol::{
-    ApiError, AuthMeResponse, AuthMode, ContainersResponse, CreateHostResponse, HostResponse,
-    HostStatus, HostsResponse, JobDetailResponse, JobStatus, JobStepLog, JobTriggerResponse,
-    JobsResponse, MaintenanceWindow, NotificationConfig, OverviewResponse, RegistriesResponse,
-    RegistryResponse, SettingsPayload, StackUpdateResponse, UpdatePolicy, WsEvent,
+    ApiError, AuthMeResponse, AuthMode, ContainerStatus, ContainersResponse, CreateHostResponse,
+    HostResponse, HostStatus, HostsResponse, JobDetailResponse, JobStatus, JobStepLog,
+    JobTriggerResponse, JobsResponse, MaintenanceWindow, NotificationConfig, OverviewResponse,
+    RegistriesResponse, RegistryResponse, SettingsPayload, StackUpdateResponse, UpdatePolicy,
+    WsEvent,
 };
 use refit_server::agent_mode::run_agent_with_executor;
 use refit_server::api::build_router;
@@ -34,6 +37,7 @@ use refit_server::config::{AgentConfig, ServerConfig};
 use refit_server::crypto::MasterKey;
 use refit_server::db::{Database, LOCAL_HOST_ID};
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_tungstenite::connect_async;
@@ -42,18 +46,22 @@ use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HeaderValue};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
-/// Deterministic mock [`HostExecutor`] capturing calls and streaming realistic steps.
+/// Deterministic mock [`HostExecutor`] capturing update calls and streaming realistic steps.
 struct MockExecutor {
+    platform: oci::Platform,
     containers: Mutex<Vec<AgentContainerInfo>>,
-    captured_auth: Mutex<Vec<HashMap<String, RegistryAuth>>>,
-    captured_update_auth: Mutex<Vec<Option<RegistryAuth>>>,
+    captured_update_auth: Mutex<Vec<(String, Option<RegistryAuth>)>>,
 }
 
 impl MockExecutor {
     fn new(containers: Vec<AgentContainerInfo>) -> Self {
+        Self::with_platform(oci::Platform::new("linux", "amd64", None), containers)
+    }
+
+    fn with_platform(platform: oci::Platform, containers: Vec<AgentContainerInfo>) -> Self {
         Self {
+            platform,
             containers: Mutex::new(containers),
-            captured_auth: Mutex::new(Vec::new()),
             captured_update_auth: Mutex::new(Vec::new()),
         }
     }
@@ -61,30 +69,12 @@ impl MockExecutor {
 
 #[async_trait]
 impl HostExecutor for MockExecutor {
-    async fn list_containers(&self) -> Result<Vec<AgentContainerInfo>> {
-        Ok(self.containers.lock().await.clone())
+    async fn host_platform(&self) -> oci::Platform {
+        self.platform.clone()
     }
 
-    async fn detect_updates(
-        &self,
-        names: Vec<String>,
-        auth_by_image: HashMap<String, RegistryAuth>,
-    ) -> Result<Vec<ContainerDetectResult>> {
-        self.captured_auth.lock().await.push(auth_by_image);
-        let containers = self.containers.lock().await.clone();
-        let results = containers
-            .into_iter()
-            .filter(|c| names.is_empty() || names.contains(&c.name))
-            .map(|c| ContainerDetectResult {
-                name: c.name,
-                image_ref: c.image_ref,
-                current_digest: c.current_digest,
-                remote_digest: Some("sha256:newremote999".to_string()),
-                update_available: true,
-                error: None,
-            })
-            .collect();
-        Ok(results)
+    async fn list_containers(&self) -> Result<Vec<AgentContainerInfo>> {
+        Ok(self.containers.lock().await.clone())
     }
 
     async fn update_container(
@@ -93,7 +83,10 @@ impl HostExecutor for MockExecutor {
         options: UpdateOptions,
         progress: Option<ProgressSender>,
     ) -> Result<ContainerUpdateResult> {
-        self.captured_update_auth.lock().await.push(options.auth);
+        self.captured_update_auth
+            .lock()
+            .await
+            .push((name.to_string(), options.auth));
         if let Some(tx) = progress {
             let _ = tx.send(JobStepLog::info("pull", format!("拉取容器 {name} 新镜像")));
             let _ = tx.send(JobStepLog::info("health_check", format!("容器 {name} 健康检查通过")));
@@ -125,15 +118,178 @@ impl HostExecutor for MockExecutor {
     }
 }
 
-fn sample_containers() -> Vec<AgentContainerInfo> {
+const MOCK_WEBAPP_AMD64_DIGEST: &str =
+    "sha256:aaaa000000000000000000000000000000000000000000000000000000000001";
+const MOCK_WEBAPP_ARM64_DIGEST: &str =
+    "sha256:bbbb000000000000000000000000000000000000000000000000000000000002";
+const MOCK_WEBAPP_INDEX_DIGEST: &str =
+    "sha256:cccc000000000000000000000000000000000000000000000000000000000003";
+const MOCK_WORKER_INDEX_DIGEST: &str =
+    "sha256:dddd000000000000000000000000000000000000000000000000000000000004";
+const MOCK_WORKER_AMD64_DIGEST: &str =
+    "sha256:eeee000000000000000000000000000000000000000000000000000000000005";
+const MOCK_WORKER_ARM64_DIGEST: &str =
+    "sha256:ffff000000000000000000000000000000000000000000000000000000000006";
+
+struct MockRegistryHandle {
+    addr: String,
+    oci_client: oci::OciClient,
+    webapp_authed_hits: Arc<AtomicUsize>,
+    worker_authed_hits: Arc<AtomicUsize>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Start a local HTTP OCI Distribution v2 mock registry supporting:
+/// - `/v2/myorg/webapp/manifests/latest`: requires Basic `bot:ghp_secret_token`, multi-arch index
+/// - `/v2/public/worker/manifests/alpine`: anonymous multi-arch index (records unexpected auth)
+async fn spawn_mock_oci_registry() -> MockRegistryHandle {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let webapp_authed_hits = Arc::new(AtomicUsize::new(0));
+    let worker_authed_hits = Arc::new(AtomicUsize::new(0));
+    let expected_basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("bot:ghp_secret_token")
+    );
+
+    let webapp_index = json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": MOCK_WEBAPP_AMD64_DIGEST,
+                "size": 120,
+                "platform": { "os": "linux", "architecture": "amd64" }
+            },
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": MOCK_WEBAPP_ARM64_DIGEST,
+                "size": 120,
+                "platform": { "os": "linux", "architecture": "arm64", "variant": "v8" }
+            }
+        ]
+    })
+    .to_string();
+
+    let worker_index = json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": MOCK_WORKER_AMD64_DIGEST,
+                "size": 100,
+                "platform": { "os": "linux", "architecture": "amd64" }
+            },
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": MOCK_WORKER_ARM64_DIGEST,
+                "size": 100,
+                "platform": { "os": "linux", "architecture": "arm64", "variant": "v8" }
+            }
+        ]
+    })
+    .to_string();
+
+    let wa_hits = Arc::clone(&webapp_authed_hits);
+    let wk_hits = Arc::clone(&worker_authed_hits);
+
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let expected_basic = expected_basic.clone();
+            let webapp_index = webapp_index.clone();
+            let worker_index = worker_index.clone();
+            let wa_hits = Arc::clone(&wa_hits);
+            let wk_hits = Arc::clone(&wk_hits);
+
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+                let auth_header = req.lines().find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("authorization")
+                        .then(|| v.trim().to_string())
+                });
+
+                let resp = if path == "/v2/myorg/webapp/manifests/latest" {
+                    if auth_header.as_deref() != Some(expected_basic.as_str()) {
+                        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"mock\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    } else {
+                        wa_hits.fetch_add(1, Ordering::SeqCst);
+                        if method == "HEAD" {
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.oci.image.index.v1+json\r\nDocker-Content-Digest: {MOCK_WEBAPP_INDEX_DIGEST}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                webapp_index.len()
+                            )
+                        } else {
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.oci.image.index.v1+json\r\nDocker-Content-Digest: {MOCK_WEBAPP_INDEX_DIGEST}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{webapp_index}",
+                                webapp_index.len()
+                            )
+                        }
+                    }
+                } else if path == "/v2/public/worker/manifests/alpine" {
+                    if auth_header.is_some() {
+                        wk_hits.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if method == "HEAD" {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.oci.image.index.v1+json\r\nDocker-Content-Digest: {MOCK_WORKER_INDEX_DIGEST}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            worker_index.len()
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.oci.image.index.v1+json\r\nDocker-Content-Digest: {MOCK_WORKER_INDEX_DIGEST}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{worker_index}",
+                            worker_index.len()
+                        )
+                    }
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let oci_client = oci::OciClient::with_config(
+        128,
+        Duration::from_secs(300),
+        Duration::from_secs(5),
+        4,
+        Some("http".into()),
+    );
+
+    MockRegistryHandle {
+        addr,
+        oci_client,
+        webapp_authed_hits,
+        worker_authed_hits,
+        task,
+    }
+}
+
+fn sample_containers(registry_addr: &str) -> Vec<AgentContainerInfo> {
     vec![
         AgentContainerInfo {
             id: "cid-1".into(),
             name: "app-web".into(),
-            image: "ghcr.io/myorg/webapp".into(),
+            image: format!("{registry_addr}/myorg/webapp"),
             tag: "latest".into(),
-            image_ref: "ghcr.io/myorg/webapp:latest".into(),
+            image_ref: format!("{registry_addr}/myorg/webapp:latest"),
             current_digest: "sha256:old111".into(),
+            local_digests: vec!["sha256:old111".into()],
             running: true,
             compose_project: Some("prod-stack".into()),
             compose_service: Some("web".into()),
@@ -142,10 +298,11 @@ fn sample_containers() -> Vec<AgentContainerInfo> {
         AgentContainerInfo {
             id: "cid-2".into(),
             name: "app-worker".into(),
-            image: "nginx".into(),
+            image: format!("{registry_addr}/public/worker"),
             tag: "alpine".into(),
-            image_ref: "nginx:alpine".into(),
+            image_ref: format!("{registry_addr}/public/worker:alpine"),
             current_digest: "sha256:old222".into(),
+            local_digests: vec!["sha256:old222".into()],
             running: true,
             compose_project: Some("prod-stack".into()),
             compose_service: Some("worker".into()),
@@ -180,14 +337,16 @@ async fn read_json<T: serde::de::DeserializeOwned>(resp: axum::response::Respons
 
 #[tokio::test]
 async fn api_auth_hosts_settings_registries_and_containers_flow() {
+    let mock_reg = spawn_mock_oci_registry().await;
     let db = Database::connect_in_memory().await.unwrap();
     let crypto = MasterKey::from_bytes([9u8; 32]);
-    let mock_local = Arc::new(MockExecutor::new(sample_containers()));
+    let mock_local = Arc::new(MockExecutor::new(sample_containers(&mock_reg.addr)));
     let state = build_app_state(
         test_password_config(),
         db.clone(),
         crypto,
         Some(mock_local.clone()),
+        Some(mock_reg.oci_client.clone()),
     )
     .await
     .unwrap();
@@ -422,7 +581,8 @@ async fn api_auth_hosts_settings_registries_and_containers_flow() {
     assert!(saved.notifications.webhook_secret.is_none());
     assert!(saved.notifications.webhook_secret_configured);
 
-    // 7. Registries CRUD + on-demand per-image matching during detect.
+    // 7. Registries CRUD + on-demand per-image matching during server-side detect & update.
+    let reg_scope = format!("{}/myorg", mock_reg.addr);
     let reg_resp = app
         .clone()
         .oneshot(
@@ -433,7 +593,7 @@ async fn api_auth_hosts_settings_registries_and_containers_flow() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
-                        "scope": "ghcr.io/myorg",
+                        "scope": reg_scope,
                         "username": "bot",
                         "password": "ghp_secret_token"
                     })
@@ -445,7 +605,7 @@ async fn api_auth_hosts_settings_registries_and_containers_flow() {
         .unwrap();
     assert_eq!(reg_resp.status(), StatusCode::OK);
     let reg: RegistryResponse = read_json(reg_resp).await;
-    assert_eq!(reg.registry.scope, "ghcr.io/myorg");
+    assert_eq!(reg.registry.scope, reg_scope);
 
     let regs_list: RegistriesResponse = read_json(
         app.clone()
@@ -498,12 +658,17 @@ async fn api_auth_hosts_settings_registries_and_containers_flow() {
     assert_eq!(containers.containers.len(), 2);
     assert!(containers.containers.iter().all(|c| c.update_available));
 
-    // Verify private credential was dispatched ONLY for matched ghcr.io image.
-    let auth_maps = mock_local.captured_auth.lock().await;
-    assert_eq!(auth_maps.len(), 1);
-    assert!(auth_maps[0].contains_key("ghcr.io/myorg/webapp:latest"));
-    assert!(!auth_maps[0].contains_key("nginx:alpine"));
-    drop(auth_maps);
+    // Verify private credential was used server-side ONLY for matched `myorg` image
+    // and never sent for the unrelated public worker image.
+    assert!(
+        mock_reg.webapp_authed_hits.load(Ordering::SeqCst) >= 1,
+        "server-side OCI check must authenticate against private repo"
+    );
+    assert_eq!(
+        mock_reg.worker_authed_hits.load(Ordering::SeqCst),
+        0,
+        "unrelated public image must not receive private credentials"
+    );
 
     // Switch container policy.
     let pol_resp = app
@@ -541,6 +706,22 @@ async fn api_auth_hosts_settings_registries_and_containers_flow() {
         let rec = wait_for_job_terminal(&state.db, jid).await;
         assert_eq!(rec.status, JobStatus::Succeeded);
         assert!(rec.steps.len() >= 2);
+    }
+
+    // Verify update dispatch sends private credentials ONLY to the matching container.
+    {
+        let update_auths = mock_local.captured_update_auth.lock().await;
+        assert_eq!(update_auths.len(), 2);
+        let web_auth = update_auths
+            .iter()
+            .find(|(n, _)| n == "app-web")
+            .and_then(|(_, a)| a.as_ref());
+        assert_eq!(web_auth.map(|a| a.username.as_str()), Some("bot"));
+        let worker_auth = update_auths
+            .iter()
+            .find(|(n, _)| n == "app-worker")
+            .and_then(|(_, a)| a.as_ref());
+        assert!(worker_auth.is_none());
     }
 
     // Verify GET /api/jobs and GET /api/jobs/{id} + overview.
@@ -626,6 +807,7 @@ async fn api_auth_hosts_settings_registries_and_containers_flow() {
         .await
         .unwrap();
     assert_eq!(api_404.status(), StatusCode::NOT_FOUND);
+    mock_reg.task.abort();
 }
 
 #[tokio::test]
@@ -643,7 +825,7 @@ async fn forward_auth_mode_protects_routes_by_header() {
         trust_proxy_headers: true,
         public_url: None,
     };
-    let state = build_app_state(cfg, db, crypto, None).await.unwrap();
+    let state = build_app_state(cfg, db, crypto, None, None).await.unwrap();
     let app = build_router(state);
 
     let denied = app
@@ -674,9 +856,25 @@ async fn forward_auth_mode_protects_routes_by_header() {
 
 #[tokio::test]
 async fn agent_hub_ws_handshake_heartbeat_rpc_and_disconnect() {
+    let mock_reg = spawn_mock_oci_registry().await;
     let db = Database::connect_in_memory().await.unwrap();
     let crypto = MasterKey::from_bytes([5u8; 32]);
-    let state = build_app_state(test_password_config(), db.clone(), crypto, None)
+    let state = build_app_state(
+        test_password_config(),
+        db.clone(),
+        crypto.clone(),
+        None,
+        Some(mock_reg.oci_client.clone()),
+    )
+    .await
+    .unwrap();
+
+    // Register private registry credential in Server DB for `myorg`.
+    let scope = format!("{}/myorg", mock_reg.addr);
+    let (ct, nonce) = crypto
+        .encrypt(b"ghp_secret_token", scope.as_bytes())
+        .unwrap();
+    db.upsert_registry(&scope, "bot", &ct, &nonce)
         .await
         .unwrap();
 
@@ -708,9 +906,18 @@ async fn agent_hub_ws_handshake_heartbeat_rpc_and_disconnect() {
     );
     assert!(connect_async(bad_req).await.is_err());
 
-    // 2. Subscribe to UI event bus and launch real agent loop with MockExecutor.
+    // 2. Subscribe to UI event bus and launch real arm64/v8 agent loop with MockExecutor.
+    //    `app-worker` already holds the arm64 child digest in `local_digests` while its
+    //    `current_digest` differs from the top-level index digest, proving multi-arch
+    //    server-side OCI detection accurately marks it up-to-date.
+    let mut remote_containers = sample_containers(&mock_reg.addr);
+    remote_containers[1].local_digests = vec![MOCK_WORKER_ARM64_DIGEST.to_string()];
+
     let mut ui_rx = state.hub.subscribe();
-    let mock_remote = Arc::new(MockExecutor::new(sample_containers()));
+    let mock_remote = Arc::new(MockExecutor::with_platform(
+        oci::Platform::new("linux", "arm64", Some("v8".into())),
+        remote_containers,
+    ));
     let agent_shutdown = CancellationToken::new();
     let agent_task = tokio::spawn(run_agent_with_executor(
         AgentConfig {
@@ -741,16 +948,21 @@ async fn agent_hub_ws_handshake_heartbeat_rpc_and_disconnect() {
 
     assert!(state.hub.is_online(agent_host.id).await);
 
-    // 3. Test RemoteExecutor RPC round-trips directly.
+    // 3. Test RemoteExecutor platform propagation & ListContainers RPC round-trip.
     let remote_exec = state
         .hub
         .remote_executor(agent_host.id)
         .await
         .expect("remote executor must exist");
+    assert_eq!(
+        remote_exec.host_platform().await,
+        oci::Platform::new("linux", "arm64", Some("v8".into()))
+    );
     let listed = remote_exec.list_containers().await.unwrap();
     assert_eq!(listed.len(), 2);
 
-    // 4. Test Orchestrator remote detect + container update with streaming JobProgress!
+    // 4. Test Orchestrator server-side OCI detect for remote arm64/v8 agent +
+    //    container update with streaming JobProgress!
     let detect_job_id = state
         .orchestrator
         .trigger_detect(Some(agent_host.id), false)
@@ -758,6 +970,39 @@ async fn agent_hub_ws_handshake_heartbeat_rpc_and_disconnect() {
         .unwrap();
     let detect_job = wait_for_job_terminal(&state.db, &detect_job_id).await;
     assert_eq!(detect_job.status, JobStatus::Succeeded);
+    assert!(
+        !detect_job.summary.contains("异常"),
+        "expected clean detect without per-container errors, got: {}",
+        detect_job.summary
+    );
+
+    let remote_snaps = state.db.list_containers(Some(agent_host.id)).await.unwrap();
+    let snap_web = remote_snaps.iter().find(|c| c.name == "app-web").unwrap();
+    let snap_worker = remote_snaps.iter().find(|c| c.name == "app-worker").unwrap();
+    assert_eq!(snap_web.status, ContainerStatus::UpdateAvailable);
+    assert!(snap_web.update_available, "stale private image must report update");
+    assert_eq!(
+        snap_worker.status,
+        ContainerStatus::UpToDate,
+        "arm64 child digest match must persist UpToDate (not Failed)"
+    );
+    assert!(
+        !snap_worker.update_available,
+        "arm64 child digest in local_digests must report up_to_date"
+    );
+    assert!(
+        mock_reg.webapp_authed_hits.load(Ordering::SeqCst) >= 1,
+        "server must authenticate private remote repo during detect"
+    );
+    assert_eq!(
+        mock_reg.worker_authed_hits.load(Ordering::SeqCst),
+        0,
+        "public remote image must not receive private credentials"
+    );
+    assert!(
+        mock_remote.captured_update_auth.lock().await.is_empty(),
+        "no credentials may be dispatched to agent during detect"
+    );
 
     let update_job_id = state
         .orchestrator
@@ -766,6 +1011,15 @@ async fn agent_hub_ws_handshake_heartbeat_rpc_and_disconnect() {
         .unwrap();
     let update_job = wait_for_job_terminal(&state.db, &update_job_id).await;
     assert_eq!(update_job.status, JobStatus::Succeeded);
+    {
+        let update_auths = mock_remote.captured_update_auth.lock().await;
+        assert_eq!(update_auths.len(), 1);
+        assert_eq!(update_auths[0].0, "app-web");
+        assert_eq!(
+            update_auths[0].1.as_ref().map(|a| a.username.as_str()),
+            Some("bot")
+        );
+    }
     // Streamed progress steps from agent must be persisted into job steps!
     assert!(
         update_job
@@ -816,13 +1070,14 @@ async fn agent_hub_ws_handshake_heartbeat_rpc_and_disconnect() {
     assert!(final_host.last_seen_at.unwrap() <= Utc::now());
 
     server_handle.abort();
+    mock_reg.task.abort();
 }
 
 #[tokio::test]
 async fn agent_heartbeat_ack_updates_latency_and_ui_ws_requires_auth() {
     let db = Database::connect_in_memory().await.unwrap();
     let crypto = MasterKey::from_bytes([11u8; 32]);
-    let state = build_app_state(test_password_config(), db.clone(), crypto, None)
+    let state = build_app_state(test_password_config(), db.clone(), crypto, None, None)
         .await
         .unwrap();
 

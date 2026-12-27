@@ -10,11 +10,10 @@ use async_trait::async_trait;
 use axum::extract::ws::{Message, WebSocket};
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
-use refit_engine::{HostExecutor, ProgressSender, UpdateOptions};
+use refit_engine::{HostExecutor, ProgressSender, UpdateOptions, docker, oci};
 use refit_protocol::rpc::{
-    AgentContainerInfo, AgentToServer, ContainerDetectResult, ContainerUpdateResult,
-    DEFAULT_HEARTBEAT_INTERVAL_SECS, PROTOCOL_VERSION, RegistryAuth, RpcError, RpcMethod,
-    RpcResult, SelfUpdateResult, ServerToAgent,
+    AgentContainerInfo, AgentToServer, ContainerUpdateResult, DEFAULT_HEARTBEAT_INTERVAL_SECS,
+    PROTOCOL_VERSION, RpcError, RpcMethod, RpcResult, SelfUpdateResult, ServerToAgent,
 };
 use refit_protocol::{HostStatus, WsEvent};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot};
@@ -39,6 +38,7 @@ pub struct AgentConn {
     pub host_id: i64,
     pub host_name: String,
     pub agent_version: String,
+    pub platform: oci::Platform,
     tx: mpsc::UnboundedSender<ServerToAgent>,
     pending: Mutex<HashMap<String, PendingRpc>>,
     latency_ms: RwLock<Option<u64>>,
@@ -262,6 +262,8 @@ impl AgentHub {
         }
 
         // 2. Register connection atomically (evict any older connection for this host_id).
+        let (norm_os, norm_arch, variant) = docker::normalize_platform(&os, &arch);
+        let platform = oci::Platform::new(norm_os, norm_arch, variant);
         let (tx, mut rx) = mpsc::unbounded_channel::<ServerToAgent>();
         let (close_tx, mut close_rx) = oneshot::channel::<()>();
         let conn_id = Uuid::new_v4();
@@ -270,6 +272,7 @@ impl AgentHub {
             host_id: host.id,
             host_name: host.name.clone(),
             agent_version: agent_version.clone(),
+            platform,
             tx,
             pending: Mutex::new(HashMap::new()),
             latency_ms: RwLock::new(None),
@@ -543,6 +546,10 @@ impl RemoteExecutor {
 
 #[async_trait]
 impl HostExecutor for RemoteExecutor {
+    async fn host_platform(&self) -> oci::Platform {
+        self.conn.platform.clone()
+    }
+
     async fn list_containers(&self) -> Result<Vec<AgentContainerInfo>> {
         match self
             .conn
@@ -551,29 +558,6 @@ impl HostExecutor for RemoteExecutor {
         {
             RpcResult::Containers { containers } => Ok(containers),
             other => bail!("unexpected RpcResult for ListContainers: {other:?}"),
-        }
-    }
-
-    async fn detect_updates(
-        &self,
-        names: Vec<String>,
-        auth_by_image: HashMap<String, RegistryAuth>,
-    ) -> Result<Vec<ContainerDetectResult>> {
-        match self
-            .conn
-            .call_rpc(
-                None,
-                RpcMethod::DetectUpdates {
-                    names,
-                    auth_by_image,
-                },
-                None,
-                Duration::from_secs(180),
-            )
-            .await?
-        {
-            RpcResult::DetectReport { results } => Ok(results),
-            other => bail!("unexpected RpcResult for DetectUpdates: {other:?}"),
         }
     }
 

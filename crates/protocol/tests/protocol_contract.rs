@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use chrono::{TimeZone, Utc};
@@ -265,57 +265,94 @@ fn ws_events_use_tagged_camel_case_wire_format() {
 #[test]
 fn agent_rpc_frames_roundtrip_and_redact_secrets() {
     let ts = Utc.with_ymd_and_hms(2026, 12, 27, 6, 15, 0).unwrap();
-    let mut auth_by_image = HashMap::new();
-    auth_by_image.insert(
-        "ghcr.io/private/app:latest".into(),
-        RegistryAuth {
-            username: "bot".into(),
-            password: "super-secret-password".into(),
-        },
-    );
 
-    let req = ServerToAgent::RpcRequest {
+    let list_req = ServerToAgent::RpcRequest {
         request_id: "req-42".into(),
         job_id: Some("job-99".into()),
-        payload: RpcMethod::DetectUpdates {
-            names: vec!["app".into()],
-            auth_by_image,
-        },
+        payload: RpcMethod::ListContainers,
     };
-    let debug_str = format!("{req:?}");
-    assert!(!debug_str.contains("super-secret-password"));
-    assert!(debug_str.contains("[REDACTED]"));
+    let list_json = serde_json::to_value(&list_req).unwrap();
+    assert_eq!(list_json["type"], json!("rpcRequest"));
+    assert_eq!(list_json["requestId"], json!("req-42"));
+    assert_eq!(list_json["jobId"], json!("job-99"));
+    assert_eq!(list_json["payload"]["method"], json!("listContainers"));
+    assert_eq!(
+        serde_json::from_value::<ServerToAgent>(list_json).unwrap(),
+        list_req
+    );
 
-    let req_json = serde_json::to_value(&req).unwrap();
-    assert_eq!(req_json["type"], json!("rpcRequest"));
-    assert_eq!(req_json["requestId"], json!("req-42"));
-    assert_eq!(req_json["jobId"], json!("job-99"));
-    assert_eq!(req_json["payload"]["method"], json!("detectUpdates"));
+    let list_resp = AgentToServer::RpcResponse {
+        request_id: "req-42".into(),
+        ok: true,
+        result: Some(RpcResult::Containers {
+            containers: vec![AgentContainerInfo {
+                id: "cid-1".into(),
+                name: "app".into(),
+                image: "ghcr.io/private/app".into(),
+                tag: "latest".into(),
+                image_ref: "ghcr.io/private/app:latest".into(),
+                current_digest: "sha256:top".into(),
+                local_digests: vec!["sha256:top".into(), "sha256:child".into()],
+                running: true,
+                compose_project: None,
+                compose_service: None,
+                labels: BTreeMap::new(),
+            }],
+        }),
+        error: None,
+    };
+    let list_resp_json = serde_json::to_value(&list_resp).unwrap();
+    assert_eq!(list_resp_json["result"]["kind"], json!("containers"));
     assert_eq!(
-        req_json["payload"]["authByImage"]["ghcr.io/private/app:latest"]["username"],
-        json!("bot")
+        list_resp_json["result"]["containers"][0]["localDigests"],
+        json!(["sha256:top", "sha256:child"])
     );
     assert_eq!(
-        serde_json::from_value::<ServerToAgent>(req_json).unwrap(),
-        req
+        serde_json::from_value::<AgentToServer>(list_resp_json).unwrap(),
+        list_resp
     );
+
+    // Ensure missing `localDigests` defaults cleanly to an empty vec.
+    let legacy_container: AgentContainerInfo = serde_json::from_value(json!({
+        "id": "cid-old",
+        "name": "legacy",
+        "image": "nginx",
+        "tag": "alpine",
+        "imageRef": "nginx:alpine",
+        "currentDigest": "sha256:legacy",
+        "running": true
+    }))
+    .unwrap();
+    assert!(legacy_container.local_digests.is_empty());
 
     let update_req = ServerToAgent::RpcRequest {
         request_id: "req-43".into(),
         job_id: Some("job-100".into()),
         payload: RpcMethod::UpdateContainer {
             name: "app".into(),
-            auth: None,
+            auth: Some(RegistryAuth {
+                username: "bot".into(),
+                password: "super-secret-password".into(),
+            }),
             health_check: true,
             health_timeout_secs: 90,
             cleanup_old_image: true,
         },
     };
+    let debug_str = format!("{update_req:?}");
+    assert!(!debug_str.contains("super-secret-password"));
+    assert!(debug_str.contains("[REDACTED]"));
+
     let u_json = serde_json::to_value(&update_req).unwrap();
     assert_eq!(u_json["payload"]["method"], json!("updateContainer"));
+    assert_eq!(u_json["payload"]["auth"]["username"], json!("bot"));
     assert_eq!(u_json["payload"]["healthCheck"], json!(true));
     assert_eq!(u_json["payload"]["healthTimeoutSecs"], json!(90));
     assert_eq!(u_json["payload"]["cleanupOldImage"], json!(true));
+    assert_eq!(
+        serde_json::from_value::<ServerToAgent>(u_json).unwrap(),
+        update_req
+    );
 
     let resp = AgentToServer::RpcResponse {
         request_id: "req-43".into(),

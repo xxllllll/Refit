@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -41,17 +41,8 @@ impl fmt::Debug for RegistryAuth {
     rename_all_fields = "camelCase"
 )]
 pub enum RpcMethod {
-    /// Enumerate local Docker containers on the agent host.
+    /// Enumerate local Docker containers (including local image digests) on the agent host.
     ListContainers,
-    /// Perform pull-less OCI v2 digest detection for specified (or all) containers.
-    DetectUpdates {
-        /// Empty means inspect all managed containers on the host.
-        #[serde(default)]
-        names: Vec<String>,
-        /// Ephemeral registry credentials keyed by normalized image/scope reference.
-        #[serde(default)]
-        auth_by_image: HashMap<String, RegistryAuth>,
-    },
     /// Pull, recreate with zero-loss rollback protection, and optionally prune old image.
     UpdateContainer {
         name: String,
@@ -81,6 +72,10 @@ pub struct AgentContainerInfo {
     pub tag: String,
     pub image_ref: String,
     pub current_digest: String,
+    /// All local registry digests (`RepoDigests` + `Descriptor.digest`) of the
+    /// container's image, used by the server for accurate multi-arch OCI checks.
+    #[serde(default)]
+    pub local_digests: Vec<String>,
     pub running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -90,22 +85,6 @@ pub struct AgentContainerInfo {
     pub compose_service: Option<String>,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
-}
-
-/// Per-container outcome from [`RpcMethod::DetectUpdates`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ContainerDetectResult {
-    pub name: String,
-    pub image_ref: String,
-    pub current_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remote_digest: Option<String>,
-    pub update_available: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub error: Option<String>,
 }
 
 /// Outcome from [`RpcMethod::UpdateContainer`].
@@ -141,9 +120,6 @@ pub struct SelfUpdateResult {
 pub enum RpcResult {
     Containers {
         containers: Vec<AgentContainerInfo>,
-    },
-    DetectReport {
-        results: Vec<ContainerDetectResult>,
     },
     UpdateReport {
         result: ContainerUpdateResult,

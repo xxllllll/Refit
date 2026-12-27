@@ -178,6 +178,11 @@ async fn run_single_session(
         .context("invalid characters in REFIT_AGENT_TOKEN")?;
     req.headers_mut().insert(AUTHORIZATION, auth_header);
 
+    // Probe Docker daemon platform before opening the WebSocket so local daemon
+    // jitter never eats into the server's 10s Hello handshake timeout.
+    let platform = executor.host_platform().await;
+    let platform_arch = platform.arch_with_variant();
+
     let (ws_stream, _) = tokio::select! {
         _ = shutdown.cancelled() => return Ok(()),
         res = connect_async(req) => res.with_context(|| format!("failed to connect to {}", config.server_url))?,
@@ -185,13 +190,13 @@ async fn run_single_session(
 
     let (mut ws_sink, mut ws_stream) = ws_stream.split();
 
-    // Send Hello handshake immediately.
+    // Send Hello handshake immediately with the Docker daemon's normalized platform.
     let hello = AgentToServer::Hello {
         protocol_version: PROTOCOL_VERSION,
         agent_version: env!("CARGO_PKG_VERSION").to_string(),
         hostname: detect_hostname(),
-        os: std::env::consts::OS.to_string(),
-        arch: std::env::consts::ARCH.to_string(),
+        os: platform.os,
+        arch: platform_arch,
         docker_version,
     };
     let hello_json = serde_json::to_string(&hello)?;
@@ -372,13 +377,6 @@ async fn execute_rpc(
             .list_containers()
             .await
             .map(|containers| RpcResult::Containers { containers }),
-        RpcMethod::DetectUpdates {
-            names,
-            auth_by_image,
-        } => executor
-            .detect_updates(names, auth_by_image)
-            .await
-            .map(|results| RpcResult::DetectReport { results }),
         RpcMethod::UpdateContainer {
             name,
             auth,

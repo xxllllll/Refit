@@ -422,6 +422,7 @@ pub async fn list_containers(docker: &Docker) -> Result<Vec<AgentContainerInfo>>
             None
         };
 
+        let local_digests = image_inspect.map(collect_local_digests).unwrap_or_default();
         let current_digest = pick_primary_digest(
             image_inspect,
             (!image_id.is_empty()).then_some(image_id.as_str()),
@@ -439,6 +440,7 @@ pub async fn list_containers(docker: &Docker) -> Result<Vec<AgentContainerInfo>>
             tag,
             image_ref,
             current_digest,
+            local_digests,
             running,
             compose_project,
             compose_service,
@@ -464,7 +466,12 @@ pub fn normalize_platform(os: &str, arch: &str) -> (String, String, Option<Strin
         "armv6l" | "arm/v6" | "armv6" => ("arm".to_string(), Some("v6".to_string())),
         "i386" | "i686" | "386" => ("386".to_string(), None),
         "" => ("amd64".to_string(), None),
-        other => (other.to_string(), None),
+        other => match other.split_once('/') {
+            Some((base, var)) if !base.is_empty() && !var.is_empty() => {
+                (base.to_string(), Some(var.to_string()))
+            }
+            _ => (other.to_string(), None),
+        },
     };
 
     (norm_os, norm_arch, variant)

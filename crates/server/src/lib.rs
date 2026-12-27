@@ -33,22 +33,28 @@ use crate::scheduler::SchedulerHandle;
 use crate::state::AppState;
 
 /// Assemble [`AppState`] from explicit components (reused by production server and tests).
+///
+/// Pass `oci_client: None` in production to use the default shared OCI v2 client.
 pub async fn build_app_state(
     config: ServerConfig,
     db: Database,
     crypto: MasterKey,
     local_executor: Option<Arc<dyn HostExecutor>>,
+    oci_client: Option<refit_engine::oci::OciClient>,
 ) -> Result<AppState> {
     let auth = Arc::new(AuthManager::init(db.clone(), crypto.clone(), &config).await?);
     let hub = AgentHub::new();
     let notifier = Notifier::new();
-    let orchestrator = Orchestrator::new(
+    let mut orchestrator = Orchestrator::new(
         db.clone(),
         crypto.clone(),
         hub.clone(),
         notifier.clone(),
         local_executor,
     );
+    if let Some(oci) = oci_client {
+        orchestrator = orchestrator.with_oci_client(oci);
+    }
     let scheduler = SchedulerHandle::new();
 
     Ok(AppState {
@@ -89,7 +95,7 @@ pub async fn run_server(config: ServerConfig, shutdown: CancellationToken) -> Re
     };
 
     let addr = config.addr.clone();
-    let state = build_app_state(config, db, crypto, local_executor).await?;
+    let state = build_app_state(config, db, crypto, local_executor, None).await?;
 
     state.auth.spawn_cleanup_task(shutdown.clone());
     state.scheduler.spawn(

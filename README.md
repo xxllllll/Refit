@@ -31,10 +31,10 @@
 
 - **⚡ Single Static Binary (`32.6 MiB` Alpine Image)**: One `refit` binary built on `Axum 0.8` + `Tokio` + `Bollard` + bundled `SQLite WAL` runs in three modes (`server` / `agent` / `self-update-helper`) with zero watchtower or external runtime dependencies.
 - **🔌 Outbound WebSocket Agents**: Remote hosts initiate persistent `ws(s)://.../api/agent/ws` connections with constant-time Bearer auth, 30s heartbeats, live RTT telemetry, and zero inbound ports required (NAT / Tailscale friendly).
-- **🔍 Pull-less OCI v2 Detection**: Native async OCI Distribution v2 client checks multi-arch Manifest List / OCI Image Index digests via `HEAD` requests without pulling layers, backed by bounded SHA-256-keyed caching and standard `HTTP_PROXY` / `NO_PROXY` support.
+- **🔍 Server-Side Pull-less OCI v2 Detection**: All nodes (local and remote agents) are checked centrally by `refit server` using each host's Docker platform and reported `localDigests`—checking multi-arch Manifest Lists / OCI Indexes via `HEAD` requests without pulling layers, sharing a cross-node SHA-256-keyed digest cache so remote agent containers need no `HTTP_PROXY` for detection.
 - **🛡️ Zero-Loss Update & Automatic Rollback**: Keeps the stopped old container renamed as `.refit-rollback.<ts>` until the recreated container passes Docker `HEALTHCHECK` (or stability window); unhealthy rollouts are reverted in sub-second time without losing the original container or image.
 - **🔄 Safe Self-Update Helper**: Automatically detects its own container ID and spawns a transient `AutoRemove` sidecar (`self-update-helper`) to replace `refit` cleanly with full network/env cloning and local-image fallback.
-- **🔐 On-Demand AEAD Credentials & Swiss Light Console**: Private registry secrets live encrypted in SQLite via `<data_dir>/master.key` (`0600`, `ChaCha20-Poly1305`) and are dispatched ephemerally per RPC call only in agent memory; paired with a crisp Swiss Light React 19 + `motion` 4-view console (`Workbench / Jobs / Hosts / Settings`) and Argon2id / `ForwardAuth` single-owner auth.
+- **🔐 On-Demand AEAD Credentials & Swiss Light Console**: Private registry secrets live encrypted in SQLite via `<data_dir>/master.key` (`0600`, `ChaCha20-Poly1305`), stay strictly server-side during detection, and are dispatched ephemerally in agent memory only when executing an update; paired with a crisp Swiss Light React 19 + `motion` 4-view console (`Workbench / Jobs / Hosts / Settings`) and Argon2id / `ForwardAuth` single-owner auth.
 
 ## 🏗️ Architecture
 

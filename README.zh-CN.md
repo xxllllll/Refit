@@ -31,10 +31,10 @@
 
 - **⚡ 单静态二进制（`32.6 MiB` Alpine 镜像）**：基于 `Axum 0.8` + `Tokio` + `Bollard` + 内置 `SQLite WAL`，同一份 `refit` 可执行文件覆盖 `server` / `agent` / `self-update-helper` 三模式，零 watchtower 及外部运行依赖。
 - **🔌 Agent 主动反连 WebSocket**：远端宿主机无需开放入站端口，经 `ws(s)://.../api/agent/ws` 主动出站建立长连接（恒定时间 Bearer 校验、30s 心跳、实时 RTT 与流式步骤日志），天然穿透 NAT 与 Tailscale。
-- **🔍 无拉取 OCI v2 摘要巡检**：原生异步 OCI Distribution v2 客户端通过 `HEAD` 请求按宿主机平台解析多架构 Manifest List / OCI Index 摘要，不消耗拉取带宽；内置有界 SHA-256 缓存与标准 `HTTP_PROXY` / `NO_PROXY` 代理支持。
+- **🔍 服务端统一无拉取 OCI v2 巡检**：全集群（本机与所有远端 Agent）统一由 `refit server` 按各节点 Docker 平台与上报的 `localDigests` 代检，通过 `HEAD` 请求解析多架构 Manifest List / OCI Index 摘要且跨节点共享全局 SHA-256 缓存，远端 Agent 容器无需配置任何巡检代理。
 - **🛡️ 零损更新与亚秒级自动回滚**：停旧容器后保留为 `.refit-rollback.<ts>` 副本直至新容器通过 `HEALTHCHECK`（或稳态观测）；健康失败即强删故障新容器并原地拉起原容器，不丢失旧容器与旧镜像。
 - **🔄 旁路安全自更新**：自动识别自身容器 ID 并拉起一次性 `AutoRemove` 旁路容器（`self-update-helper`）接管替换流程，完整克隆网络/环境变量并支持本地镜像回退，彻底避免更新自身失联。
-- **🔐 按需单次下发 AEAD 凭据 & 瑞士极简亮色台**：私有仓库凭据经 `<data_dir>/master.key`（`0600`，`ChaCha20-Poly1305`）加密存储，仅在执行检测/更新时按镜像粒度单次下发至 Agent 内存；内置 React 19 + `motion` 瑞士极简亮色 4 视图中文台，支持 Argon2id 单主人口令与 `ForwardAuth` 免登。
+- **🔐 巡检零下发 AEAD 凭据 & 瑞士极简亮色台**：私有仓库凭据经 `<data_dir>/master.key`（`0600`，`ChaCha20-Poly1305`）加密存储，巡检全程不出服务端，仅在执行单容器更新时按需单次下发至 Agent 内存；内置 React 19 + `motion` 瑞士极简亮色 4 视图中文台，支持 Argon2id 单主人口令与 `ForwardAuth` 免登。
 
 ## 🏗️ 架构拓扑
 

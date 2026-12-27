@@ -1,5 +1,5 @@
 //! Fine-grained concurrency locking primitives per container, Compose stack,
-//! detection cycle, and host self-update.
+//! and host self-update.
 //!
 //! Design goals:
 //! - Never use a single global lock across independent containers.
@@ -25,7 +25,6 @@ use tokio::sync::{
 pub enum LockKey {
     Container(String),
     Stack(String),
-    Detect,
 }
 
 /// Conflict errors returned by non-blocking lock acquisition methods.
@@ -35,8 +34,6 @@ pub enum LockError {
     ContainerBusy(String),
     #[error("Compose Stack `{0}` 正在执行更新任务，请稍后重试")]
     StackBusy(String),
-    #[error("当前主机正在执行巡检任务")]
-    DetectBusy,
     #[error("当前主机正在执行自更新，已暂停其他容器变更操作")]
     HostSelfUpdating,
     #[error("当前主机存在运行中的容器更新任务，暂时无法执行自更新")]
@@ -196,20 +193,6 @@ impl LockManager {
             _host_read: host_read,
             _stack: stack_guard,
             _containers: container_guards,
-        })
-    }
-
-    /// Try to acquire the host-level detect deduplication lock.
-    pub fn try_lock_detect(&self) -> Result<LockGuard, LockError> {
-        let mutex = self.get_or_insert_mutex(LockKey::Detect);
-        let target = mutex
-            .try_lock_owned()
-            .map_err(|_| LockError::DetectBusy)?;
-
-        Ok(LockGuard {
-            _host_read: None,
-            _host_write: None,
-            _target: Some(target),
         })
     }
 

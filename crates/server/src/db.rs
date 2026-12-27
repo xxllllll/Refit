@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
-use refit_protocol::rpc::{AgentContainerInfo, ContainerDetectResult};
+use refit_engine::ContainerDetectResult;
+use refit_protocol::rpc::AgentContainerInfo;
 use refit_protocol::{
     ContainerSnapshot, ContainerStatus, HostKind, HostStatus, HostSummary, JobRecord,
     JobStatus, JobStepLog, MaintenanceWindow, NotificationConfig, OverviewResponse,
@@ -1397,6 +1398,7 @@ mod tests {
             tag: "latest".to_string(),
             image_ref: "nginx:latest".to_string(),
             current_digest: digest.to_string(),
+            local_digests: vec![digest.to_string()],
             running: true,
             compose_project: project.map(str::to_string),
             compose_service: project.map(|_| name.to_string()),

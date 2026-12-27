@@ -95,6 +95,7 @@ pub struct Orchestrator {
     crypto: MasterKey,
     hub: AgentHub,
     notifier: Notifier,
+    oci: oci::OciClient,
     local_executor: Arc<RwLock<Option<Arc<dyn HostExecutor>>>>,
     locks: Arc<LockRegistry>,
 }
@@ -112,9 +113,16 @@ impl Orchestrator {
             crypto,
             hub,
             notifier,
+            oci: oci::OciClient::new(),
             local_executor: Arc::new(RwLock::new(local_executor)),
             locks: Arc::new(LockRegistry::default()),
         }
+    }
+
+    /// Replace the shared server-side OCI client (used by integration tests with mock registries).
+    pub fn with_oci_client(mut self, oci: oci::OciClient) -> Self {
+        self.oci = oci;
+        self
     }
 
     /// Resolve a [`HostExecutor`] for `host_id` (local daemon for `id == 1`, active remote agent otherwise).
@@ -410,7 +418,7 @@ impl Orchestrator {
             });
         }
 
-        let target_names: Vec<String> = targets.iter().map(|c| c.name.clone()).collect();
+        let platform = exec.host_platform().await;
         let auth_by_image = self.build_auth_map_for_containers(&targets).await?;
 
         self.record_job_step(
@@ -418,14 +426,16 @@ impl Orchestrator {
             JobStepLog::info(
                 "detect",
                 format!(
-                    "[{host_name}] 开始无拉取 OCI 检测（{} 个容器）",
-                    target_names.len()
+                    "[{host_name}] 服务端执行无拉取 OCI 检测（{} 个容器，平台 {platform}）",
+                    targets.len()
                 ),
             ),
         )
         .await;
 
-        let detect_results = exec.detect_updates(target_names, auth_by_image).await?;
+        let detect_results =
+            refit_engine::detect_container_updates(&self.oci, &targets, &platform, &auth_by_image)
+                .await;
         self.db
             .apply_detect_results(host_id, &detect_results, Utc::now())
             .await
@@ -1096,10 +1106,7 @@ impl Orchestrator {
                 cred
             };
 
-            auth_by_image.insert(container.image_ref.clone(), auth.clone());
-            if let Ok(norm) = oci::normalize_image_ref(&container.image_ref) {
-                auth_by_image.insert(norm.canonical_scope, auth);
-            }
+            auth_by_image.insert(container.image_ref.clone(), auth);
         }
 
         Ok(auth_by_image)
