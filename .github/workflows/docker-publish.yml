@@ -161,4 +161,4 @@ jobs:
             DIGEST_ARGS+=("${IMAGE}@sha256:${f}")
           done
           docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_ARGS[@]}"
-          docker buildx imagetools inspect "${IMAGE}:${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}"
+          docker buildx imagetools inspect "${TAG_ARGS[1]}"
