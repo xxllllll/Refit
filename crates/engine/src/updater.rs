@@ -123,7 +123,7 @@ pub(crate) fn build_create_image_options(image_ref: &str) -> CreateImageOptions 
         let (image, tag) = docker::split_image_ref(trimmed);
         CreateImageOptions {
             from_image: Some(image),
-            tag: Some(tag),
+            tag: (!tag.is_empty()).then_some(tag),
             ..Default::default()
         }
     }

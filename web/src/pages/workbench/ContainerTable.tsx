@@ -234,12 +234,18 @@ export function ContainerTable({
                           <td className="max-w-[290px] px-3 py-2.5">
                             <div
                               className="truncate font-mono text-xs text-foreground"
-                              title={`${container.image}:${container.tag}`}
+                              title={
+                                container.tag
+                                  ? `${container.image}:${container.tag}`
+                                  : container.image
+                              }
                             >
                               {container.image}
-                              <span className="font-semibold text-accent-foreground">
-                                :{container.tag}
-                              </span>
+                              {container.tag ? (
+                                <span className="font-semibold text-accent-foreground">
+                                  :{container.tag}
+                                </span>
+                              ) : null}
                             </div>
                           </td>
 

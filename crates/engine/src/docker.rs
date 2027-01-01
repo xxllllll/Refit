@@ -49,12 +49,81 @@ pub fn strip_leading_slash(name: &str) -> &str {
     name.trim().strip_prefix('/').unwrap_or(name.trim())
 }
 
+/// Return `true` when `value` is a bare digest/image ID without any repository
+/// path or `@` separator (e.g. `sha256:9f804a9d...`).
+pub fn is_bare_digest_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.contains('/') || trimmed.contains('@') {
+        return false;
+    }
+    let Some((alg, hex)) = trimmed.split_once(':') else {
+        return false;
+    };
+    matches!(alg.to_ascii_lowercase().as_str(), "sha256" | "sha512")
+        && hex.len() >= 12
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Detect whether Docker's `GET /containers/json` `Image` field has degraded
+/// from the original `repo:tag` into a raw image ID (which Docker emits once
+/// another pull re-tags or untags the container's underlying image).
+pub fn is_degraded_image_ref(summary_image: &str, summary_image_id: &str) -> bool {
+    let img = summary_image.trim();
+    if img.is_empty() || is_bare_digest_id(img) {
+        return true;
+    }
+    let id = summary_image_id.trim();
+    if id.is_empty() {
+        return false;
+    }
+    if img.eq_ignore_ascii_case(id) {
+        return true;
+    }
+    let id_hex = id.split_once(':').map(|(_, hex)| hex).unwrap_or(id);
+    img.len() >= 12
+        && img.len() <= id_hex.len()
+        && img.bytes().all(|b| b.is_ascii_hexdigit())
+        && id_hex[..img.len()].eq_ignore_ascii_case(img)
+}
+
+/// Resolve the effective container image reference, falling back to
+/// `inspect_container().config.image` whenever `summary.image` degraded into a
+/// raw image ID.
+pub fn resolve_container_image_ref(
+    summary_image: &str,
+    summary_image_id: &str,
+    inspected_config_image: Option<&str>,
+) -> String {
+    let summary = summary_image.trim();
+    if !is_degraded_image_ref(summary, summary_image_id) {
+        return summary.to_string();
+    }
+    if let Some(cfg) = inspected_config_image
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !is_degraded_image_ref(cfg, summary_image_id)
+    {
+        return cfg.to_string();
+    }
+    if !summary.is_empty() {
+        summary.to_string()
+    } else {
+        inspected_config_image
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
 /// Split an image reference into display `(image, tag)` parts without mutating
 /// private registry ports (e.g., `localhost:5000/app:v1`).
 pub fn split_image_ref(image_ref: &str) -> (String, String) {
     let trimmed = image_ref.trim();
     if trimmed.is_empty() {
         return (String::new(), "latest".to_string());
+    }
+    if is_bare_digest_id(trimmed) {
+        return (trimmed.to_string(), String::new());
     }
 
     // Digest-pinned reference: `repo[:tag]@sha256:...`
@@ -400,10 +469,31 @@ pub async fn list_containers(docker: &Docker) -> Result<Vec<AgentContainerInfo>>
             continue;
         }
 
-        let image_ref = summary.image.clone().unwrap_or_default();
-        let (image, tag) = split_image_ref(&image_ref);
-
+        let raw_summary_image = summary.image.clone().unwrap_or_default();
         let image_id = summary.image_id.clone().unwrap_or_default();
+        let inspected_config_image = if is_degraded_image_ref(&raw_summary_image, &image_id) {
+            match docker.inspect_container(&id, None).await {
+                Ok(info) => info.config.and_then(|cfg| cfg.image),
+                Err(err) => {
+                    debug!(
+                        container = %name,
+                        id = %id,
+                        raw_image = %raw_summary_image,
+                        error = %err,
+                        "容器列表镜像退化为镜像 ID，inspect_container 回退读取 Config.Image 失败"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let image_ref = resolve_container_image_ref(
+            &raw_summary_image,
+            &image_id,
+            inspected_config_image.as_deref(),
+        );
+        let (image, tag) = split_image_ref(&image_ref);
         let image_inspect = if !image_id.is_empty() {
             if let Some(cached) = image_cache.get(&image_id) {
                 cached.as_ref()
@@ -522,6 +612,66 @@ mod tests {
             split_image_ref("ghcr.io/org/app:v1@sha256:abcdef1234"),
             ("ghcr.io/org/app".into(), "sha256:abcdef1234".into())
         );
+        assert_eq!(
+            split_image_ref(
+                "sha256:9f804a9d15bce6146873482f137139ba4e5bd70430b1005fd95b53a5c72806d8"
+            ),
+            (
+                "sha256:9f804a9d15bce6146873482f137139ba4e5bd70430b1005fd95b53a5c72806d8".into(),
+                "".into()
+            )
+        );
+    }
+
+    #[test]
+    fn degraded_image_ref_detection_and_config_fallback() {
+        let img_id =
+            "sha256:9f804a9d15bce6146873482f137139ba4e5bd70430b1005fd95b53a5c72806d8";
+
+        // Full sha256 image ID emitted by `/containers/json` after tag re-pointing.
+        assert!(is_bare_digest_id(img_id));
+        assert!(is_degraded_image_ref(img_id, img_id));
+        assert_eq!(
+            resolve_container_image_ref(img_id, img_id, Some("linuxserver/qbittorrent:latest")),
+            "linuxserver/qbittorrent:latest"
+        );
+
+        // Short 12-char hex image ID matching `summary.image_id` prefix.
+        assert!(is_degraded_image_ref("9f804a9d15bc", img_id));
+        assert_eq!(
+            resolve_container_image_ref(
+                "9f804a9d15bc",
+                img_id,
+                Some("linuxserver/qbittorrent:latest")
+            ),
+            "linuxserver/qbittorrent:latest"
+        );
+
+        // Empty summary image falls back to inspected Config.Image.
+        assert!(is_degraded_image_ref("", img_id));
+        assert_eq!(
+            resolve_container_image_ref("", img_id, Some("nginx:alpine")),
+            "nginx:alpine"
+        );
+
+        // Failure / container genuinely created from raw image ID preserves ID without panicking.
+        assert_eq!(resolve_container_image_ref(img_id, img_id, None), img_id);
+        assert_eq!(
+            resolve_container_image_ref(img_id, img_id, Some(img_id)),
+            img_id
+        );
+
+        // Normal tags, private registry ports, digest-pinned refs, and unrelated hex names are NOT degraded.
+        assert!(!is_degraded_image_ref(
+            "linuxserver/qbittorrent:latest",
+            img_id
+        ));
+        assert!(!is_degraded_image_ref("localhost:5000/my-app:v2.1", img_id));
+        assert!(!is_degraded_image_ref(
+            "ghcr.io/org/app@sha256:9f804a9d15bce6146873482f137139ba4e5bd70430b1005fd95b53a5c72806d8",
+            img_id
+        ));
+        assert!(!is_degraded_image_ref("abcdef012345", img_id));
     }
 
     #[test]

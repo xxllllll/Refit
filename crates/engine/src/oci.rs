@@ -191,6 +191,9 @@ pub fn normalize_image_ref(image_ref: &str) -> Result<ImageRef> {
     if trimmed.chars().any(char::is_whitespace) {
         return Err(anyhow!("镜像引用不能包含空白字符: {trimmed}"));
     }
+    if crate::docker::is_bare_digest_id(trimmed) {
+        return Err(anyhow!("镜像引用为本地镜像 ID，缺少仓库名称: {trimmed}"));
+    }
 
     let (name_part, tag) = if let Some((before_at, digest)) = trimmed.split_once('@') {
         let digest = digest.trim();
@@ -1588,6 +1591,11 @@ mod tests {
         assert!(normalize_image_ref("").is_err());
         assert!(normalize_image_ref("nginx:").is_err());
         assert!(normalize_image_ref("https://ghcr.io/org/app:v1").is_err());
+        let bare_err = normalize_image_ref(
+            "sha256:9f804a9d15bce6146873482f137139ba4e5bd70430b1005fd95b53a5c72806d8",
+        )
+        .unwrap_err();
+        assert!(bare_err.to_string().contains("本地镜像 ID"));
     }
 
     #[test]

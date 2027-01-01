@@ -112,7 +112,11 @@ export function ContainerDrawer({
           )
         }
         description={
-          displayContainer ? `${displayContainer.image}:${displayContainer.tag}` : undefined
+          displayContainer
+            ? displayContainer.tag
+              ? `${displayContainer.image}:${displayContainer.tag}`
+              : displayContainer.image
+            : undefined
         }
         headerExtra={
           displayContainer ? (
